@@ -47,24 +47,6 @@ enum AXLocalePolicy {
         return (1...2).contains(counter.count) && counter.allSatisfy { $0.isLetter }
     }
 
-    /// Flex evidence is limited to the two observed whole-bar help formats.
-    static func matchesFlexRegionHelp(_ help: String, start: Int, finish: Int) -> Bool {
-        let text = help.replacingOccurrences(of: " ", with: "")
-        for (locale, kind) in [("ko-KR", "오디오 리전"), ("en-US", "Audio region")] {
-            guard let sentence = AXLocaleValues.regionBarsSentence[locale],
-                  let bars = AXLocaleValues.positionBars[locale] else { continue }
-            let first = bars.replacingOccurrences(of: "%@", with: String(start))
-            let last = bars.replacingOccurrences(of: "%@", with: String(finish))
-            let prefix = String(format: sentence, first, last) + "," + kind
-            if text.hasPrefix(prefix.replacingOccurrences(of: " ", with: "")) { return true }
-        }
-        return false
-    }
-
-    static func matchesFlexToggleHelp(_ help: String) -> Bool {
-        help.hasPrefix("Flex 보기/가리기") || help.hasPrefix("Show/Hide Flex")
-    }
-
     /// Control-Shift-E as recorded by Logic's Learn under the two-set Korean input source.
     /// This is a diagnostic example, independent of the language of Logic's menus.
     static let koreanTwoSetControlShiftE = "⌃⇧ㄷ"
@@ -187,6 +169,14 @@ enum AXLocalePolicy {
 
         func matches(_ text: String?, mode: MatchMode = .exact) -> Bool {
             guard let text else { return false }
+            let answer = isMatch(text, mode)
+            #if DEBUG
+            LanguageTrace.decided(canonical, variants, "\(mode)", text, answer)
+            #endif
+            return answer
+        }
+
+        private func isMatch(_ text: String, _ mode: MatchMode) -> Bool {
 
             // `.exactStrict` compares the verbatim string (no trim) so it
             // preserves the historical `desc == label` semantics exactly. All
@@ -299,7 +289,11 @@ enum AXLocalePolicy {
             guard let text else { return false }
             let normalized = LabelSet.normalize(text)
             guard !normalized.isEmpty else { return false }
-            return labels.contains { LabelSet.normalize($0) == normalized }
+            let answer = labels.contains { LabelSet.normalize($0) == normalized }
+            #if DEBUG
+            LanguageTrace.decided(canonical, variants, "containsNormalized", text, answer)
+            #endif
+            return answer
         }
 
         static func normalize(_ text: String) -> String {
@@ -314,6 +308,14 @@ enum AXLocalePolicy {
         /// (measured 2026-12-27 with `sample`: 1,872 of 3,852 samples on 37 strips), so the answer
         /// for a sentence is kept. Nothing here depends on Logic's state: same labels, same text, same answer.
         func containsAny(in haystack: String) -> Bool {
+            let answer = isAnyIn(haystack)
+            #if DEBUG
+            LanguageTrace.decided(canonical, variants, "containsAny", haystack, answer)
+            #endif
+            return answer
+        }
+
+        private func isAnyIn(_ haystack: String) -> Bool {
             let question = Question(labels: labels, text: haystack)
             if let known = Self.answers.withLock({ $0[question] }) { return known }
             let answer = labels.contains { haystack.range(of: $0, options: [.caseInsensitive]) != nil }
@@ -341,9 +343,13 @@ enum AXLocalePolicy {
         /// said `Prefix`.
         func hasPrefixAny(_ haystack: String) -> Bool {
             let text = haystack.trimmingCharacters(in: .whitespacesAndNewlines)
-            return labels.contains { label in
+            let answer = labels.contains { label in
                 text.range(of: label, options: [.caseInsensitive, .anchored]) != nil
             }
+            #if DEBUG
+            LanguageTrace.decided(canonical, variants, "hasPrefixAny", haystack, answer)
+            #endif
+            return answer
         }
     }
 
@@ -612,6 +618,150 @@ enum AXLocalePolicy {
         rationale: "Decides whether Event List positions are bar/beat or timecode; read-only."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Event%20Position%20and%20Length%20as%20Time#value"
+    )
+
+    static let projectSettingsMenuItem = LabelSet(
+        canonical: "Project Settings",
+        variants: ["프로젝트 설정", "プロジェクト設定", "Projekteinstellungen", "Ajustes del proyecto", "Réglages du projet", "Impostazioni progetto", "Ajustes do projeto", "项目设置", "計畫案設定"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Project%20Settings#value"
+    )
+
+    /// The title of the settings window after the project's name. French shortens it: the menu says
+    /// "Réglages du projet", the window "Réglages Projet".
+    static let projectSettingsWindowTitle = LabelSet(
+        canonical: "Project Settings",
+        variants: ["프로젝트 설정", "プロジェクト設定", "Projekteinstellungen", "Ajustes del proyecto", "Réglages Projet", "Impostazioni progetto", "Ajustes do projeto", "项目设置", "計畫案設定"],
+        rationale: "The window of File > Project Settings (#304). Its title is a row of its own beside the menu item's; read 2027-01-01 on a French Logic 13.0.1 as `Recipes.logicx - Réglages Projet`.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettings.strings/en/605.title#value"
+    )
+
+    static let smartTempoSettingsMenuItem = LabelSet(
+        canonical: "Smart Tempo…",
+        variants: ["스마트 템포…", "スマートテンポ…", "Smart Tempo …", "Tempo inteligente…", "Ritmo smart…", "Andamento Inteligente…", "智能速度…", "智慧拍速⋯", "Smart Tempo", "스마트 템포", "スマートテンポ", "Tempo inteligente", "Ritmo smart", "Andamento Inteligente", "智能速度", "智慧拍速"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo%E2%80%A6#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo#value"]
+    )
+
+    static let projectTempoModeLabel = LabelSet(
+        canonical: "Project Tempo Mode:",
+        variants: ["프로젝트 템포 모드:", "“プロジェクトテンポ”モード:", "Projekttempomodus:", "Modo de tempo del proyecto:", "Mode Tempo du projet :", "Modalità ritmo progetto:", "Modo de andamento do projeto:", "项目速度模式：", "計畫案拍速模式："],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100213.title#value"
+    )
+
+    static let regionGeneral = LabelSet(
+        canonical: "General",
+        variants: ["Allgemein", "Général", "Generali", "一般", "일반", "Geral", "通用"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/General#value"
+    )
+
+    static let regionMore = LabelSet(
+        canonical: "More",
+        variants: ["Mehr", "Más", "Plus", "Altro", "その他", "더 보기", "Mais", "更多"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/More#value"
+    )
+
+    static let regionFlex = LabelSet(
+        canonical: "Flex",
+        variants: [],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Flex#value"
+    )
+
+    static let regionSmartTempo = LabelSet(
+        canonical: "Smart Tempo",
+        variants: ["Tempo inteligente", "Ritmo smart", "スマートテンポ", "스마트 템포", "Andamento Inteligente", "智能速度", "智慧拍速"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo#value"
+    )
+
+    static let regionExpanded = LabelSet(
+        canonical: "Expanded",
+        variants: ["Erweitert", "Expandido", "Développé", "Espansa", "展開済み", "확장됨", "Expandida", "已展开", "已展開"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Expanded#value"
+    )
+
+    static let regionCollapsed = LabelSet(
+        canonical: "Collapsed",
+        variants: ["Reduziert", "Contraído", "Condensé", "Contratto", "非表示", "축소됨", "Contraída", "已收起", "已收合"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Collapsed#value"
+    )
+
+    static let deleteManualFlexMarkers = LabelSet(
+        canonical: "Delete Manual Flex Markers?\nChoosing “Off” as the Smart Tempo mode requires existing manual flex markers to be deleted. Proceed?",
+        variants: ["Manuelle Flex-Marker löschen?\nFür den Smart Tempo-Modus „Aus“ müssen vorhandene manuelle Flex-Marker gelöscht werden. Fortfahren?",
+                   "¿Eliminar los marcadores Flex manuales?\nSe ha seleccionado Desactivado, porque el modo de tempo inteligente requiere que se eliminen los marcadores Flex manuales existentes. ¿Quieres continuar?",
+                   "Supprimer les marqueurs Flex manuels ?\nPour désactiver le mode « Smart Tempo », vous devez supprimer des marqueurs Flex manuels existants. Voulez-vous continuer ?",
+                   "Vuoi eliminare i marcatori Flex manuali?\nPer scegliere No come modalità di “Ritmo smart”, è necessario eliminare i marcatori Flex manuali esistenti. Vuoi procedere?",
+                   "手動のFlexマーカーを削除しますか?\nスマートテンポモードを“オフ”にすると、既存の手動のFlexマーカーが削除されます。続行しますか?",
+                   "수동 Flex 마커를 삭제하겠습니까?\n스마트 템포 모드를 ‘끔’으로 선택하려면 기존 수동 Flex 마커를 삭제해야 합니다. 계속하겠습니까?",
+                   "Apagar marcadores flex manuais?\nSe você desativar o modo de andamento inteligente, todos os marcadores flex manuais serão apagados. Deseja prosseguir?",
+                   "要删除手动 Flex 标记吗？\n将智能速度模式选为“关”需要删除现有手动 Flex 标记。要继续吗？",
+                   "要刪除手動 Flex 標記嗎？\n選擇「關閉」作為「智慧拍速」模式，需要刪除現有的手動 Flex 標記。要繼續嗎？"],
+        rationale: "Both lines of the Smart Tempo Off confirmation (LB-241).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Delete%20Manual%20Flex%20Markers%3F%0AChoosing%20%E2%80%9COff%E2%80%9D%20as%20the%20Smart%20Tempo%20mode%20requires%20existing%20manual%20flex%20markers%20to%20be%20deleted.%20Proceed%3F#value"
+    )
+
+    static let regionTempoOff = LabelSet(
+        canonical: "Off",
+        variants: ["Off (Ignore File Tempo)", "Aus (Tempo der Datei ignorieren)",
+                   "Desactivado (ignorar tempo del archivo)", "Désactivé (ignorer le tempo du fichier)",
+                   "No (ignora ritmo del file)", "オフ（ファイルテンポを無視）", "끔(파일 템포 무시)",
+                   "Desativado (Ignorar Andamento do Arquivo)", "关（忽略文件速度）", "關閉（忽略檔案拍速）",
+                   "Aus", "Desactivado", "Désactivé", "Non attivo", "オフ", "끔", "Desativado", "关", "關閉"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Off#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Off%20%28Ignore%20File%20Tempo%29#value"]
+    )
+
+    static let regionTempoOn = LabelSet(
+        canonical: "On",
+        variants: ["Ein", "Sí", "Activé", "Attivo", "オン", "켬", "Ativado", "开", "開啟"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On#value"
+    )
+
+    static let regionAlignBars = LabelSet(
+        canonical: "On + Align Bars",
+        variants: ["Ein + Takte ausrichten", "Activado + Alinear compases", "Activé + Aligner les mesures", "Attivo + Allinea misure", "オン＋小節を揃える", "켬 + 마디 정렬", "Ativado + Alinhar Compassos", "开 + 匹配小节", "開啟 + 對齊小節"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On%20%2B%20Align%20Bars#value"
+    )
+
+    static let regionAlignBeats = LabelSet(
+        canonical: "On + Align Bars and Beats",
+        variants: ["Ein + Takte und Beats ausrichten", "Activado + Alinear compases y tiempos", "Activé + Aligner les mesures et les temps", "Attivo + Allinea misure e battiti", "オン＋小節とビートを揃える", "켬 + 마디 및 비트 정렬", "Ativado + Alinhar Compassos e Batidas", "开 + 匹配小节和节拍", "開啟 + 對齊小節和節拍"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On%20%2B%20Align%20Bars%20and%20Beats#value"
+    )
+
+    static let regionTempoEntries = [regionTempoOff, regionTempoOn, regionAlignBars, regionAlignBeats]
+
+    static let keepProjectTempo = LabelSet(
+        canonical: "Keep Project Tempo",
+        variants: ["프로젝트 템포 유지", "プロジェクトテンポを保持", "Projekttempo beibehalten", "Conservar tempo del proyecto", "Garder le tempo du projet", "Mantieni il ritmo del progetto", "Manter Andamento do Projeto", "保留项目速度", "保留計畫案拍速"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100219.title#value"
+    )
+
+    static let adaptProjectTempo = LabelSet(
+        canonical: "Adapt Project Tempo",
+        variants: ["프로젝트 템포 조정", "プロジェクトテンポを調整", "Projekttempo anpassen", "Adaptar tempo del proyecto", "Adapter le tempo du projet", "Adatta il ritmo del progetto", "Adaptar Andamento do Projeto", "调整项目速度", "調整計畫案拍速"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100233.title#value"
+    )
+
+    static let automaticProjectTempo = LabelSet(
+        canonical: "Automatic",
+        variants: ["자동", "自動", "Automatisch", "Automático", "Automatique", "Automatico", "自动"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100234.title#value"
     )
 
     static let fileMenuBar = LabelSet(
@@ -1030,8 +1180,6 @@ enum AXLocalePolicy {
     /// #304: Edit > Tempo > Show Tempo List. These are the only Tempo-menu labels this surface
     /// may actuate. They were read from a live Korean Logic Pro 12.3 on 2026-09-02, where the
     /// complete path was `편집 > 템포 > 템포 목록 보기` and opened a fully-classified AXTable.
-    /// English is the canonical identity; any locale other than the measured English/Korean pair
-    /// is refused by `TempoMapAX` before it tries this path.
     static let tempoMenuItem = LabelSet(
         canonical: "Tempo",
         variants: ["템포", "テンポ", "Ritmo", "Andamento", "速度", "拍速"],
@@ -1059,6 +1207,13 @@ enum AXLocalePolicy {
         variants: ["SMPTE 위치", "SMPTE位置", "SMPTE-Position", "Posición SMPTE", "Position SMPTE", "Posizione SMPTE", "Posição no SMPTE", "SMPTE 位置"],
         rationale: "Tempo List third column, measured on Logic 13.0 (7801), LB-191.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/SMPTE%20Position#value"
+    )
+
+    static let tempoListSegment = LabelSet(
+        canonical: "Segment %ld",
+        variants: ["セグメント%ld", "Segmento %ld", "Segment %ld", "片段 %ld", "段落 %ld"],
+        rationale: "Tempo List digit slider AXDescription template from MAToolKit, also shipped by MAToolKitHighLevel. Derived on Logic 13.0.1 (7801.111.1).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Segment%20%25ld#value"
     )
 
     static let tempoListColumns = [eventListColumnPosition, tempoListColumnTempo, tempoListColumnSMPTEPosition]
@@ -1173,17 +1328,18 @@ enum AXLocalePolicy {
     // Logic.framework Localizable.strings, singular menu rows Track Name and
     // Instrument Name, plus Undo %@ applied to Sort Tracks#und. The #acc
     // plurals name other controls. Verify the actual leaf before every press.
-    static let sortNameTitles: [String: (track: String, instrument: String, action: String)] = [
-        "en-US": ("Track Name", "Instrument Name", "Sort Tracks"),
-        "ko-KR": ("트랙 이름", "악기 이름", "트랙 정렬"),
-        "ja-JP": ("トラック名", "音源名", "トラックを並べ替え"),
-        "de-DE": ("Spurname", "Instrumentname", "Spuren sortieren"),
-        "es-ES": ("Nombre de pista", "Nombre de instrumento", "ordenación de pistas"),
-        "fr-FR": ("Nom de la piste", "Nom d’instrument", "Trier les pistes"),
-        "it-IT": ("Nome traccia", "Nome strumento", "Ordina tracce"),
-        "pt-BR": ("Nome da Pista", "Nome do instrumento", "Ordenar Pistas"),
-        "zh-CN": ("轨道名称", "乐器名称", "对轨道排序"),
-        "zh-TW": ("音軌名稱", "樂器名稱", "排序音軌"),
+    // Audio Channel: read from the open menu in each language (arrange-menu censuses of 2026-12-12).
+    static let sortNameTitles: [String: (track: String, instrument: String, audio: String, action: String)] = [
+        "en-US": ("Track Name", "Instrument Name", "Audio Channel", "Sort Tracks"),
+        "ko-KR": ("트랙 이름", "악기 이름", "오디오 채널", "트랙 정렬"),
+        "ja-JP": ("トラック名", "音源名", "オーディオチャンネル", "トラックを並べ替え"),
+        "de-DE": ("Spurname", "Instrumentname", "Audiokanal", "Spuren sortieren"),
+        "es-ES": ("Nombre de pista", "Nombre de instrumento", "Canal de audio", "ordenación de pistas"),
+        "fr-FR": ("Nom de la piste", "Nom d’instrument", "Canal audio", "Trier les pistes"),
+        "it-IT": ("Nome traccia", "Nome strumento", "Canale audio", "Ordina tracce"),
+        "pt-BR": ("Nome da Pista", "Nome do instrumento", "Canal de Áudio", "Ordenar Pistas"),
+        "zh-CN": ("轨道名称", "乐器名称", "音频通道", "对轨道排序"),
+        "zh-TW": ("音軌名稱", "樂器名稱", "聲道", "排序音軌"),
     ]
 
     static func sortUndoTitle(_ locale: String) -> String? {
@@ -1817,6 +1973,9 @@ enum AXLocalePolicy {
     /// Every such ending is dropped: a region that is itself named "Pad, muted" gets a second one. Two regions
     /// that differ only here come out equal, and the callers refuse a name that is not unique at its place.
     static func regionNameWithoutMute(_ description: String) -> String {
+        #if DEBUG
+        LanguageTrace.parses("regionNameWithoutMute", description)
+        #endif
         let words = mutedRegionDescription.labels.compactMap { $0.components(separatedBy: "%@").last }
         var name = description
         while let tail = words.first(where: { name.hasSuffix($0) && name.count > $0.count }) { name.removeLast(tail.count) }
@@ -1968,6 +2127,9 @@ enum AXLocalePolicy {
 
     /// ChordsKit Localizable.strings (Logic 13): es/it/fr use fixed Do with the same accidental suffix.
     static func chordNoteSymbol(_ title: String) -> String {
+        #if DEBUG
+        LanguageTrace.parses("chordNoteSymbol", title)
+        #endif
         let suffix = title.hasSuffix("♯") || title.hasSuffix("♭") ? String(title.suffix(1)) : ""
         switch title.dropLast(suffix.count) {
         case "Do": return "C" + suffix
@@ -2824,22 +2986,26 @@ enum AXLocalePolicy {
     )
     static let automationModeWrite = LabelSet(
         canonical: "write",
-        variants: ["쓰기"],
+        variants: ["쓰기", "Écriture", "寫入"],
         rationale: "Classifies the track-header automation mode as Write; read-only classifier."
-            + " Traditional Chinese also accepts the installed MAToolKit translation in the newer release. Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Write` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 32.title` also reads Write in English and differs in French and Traditional Chinese; it is a choice in the All Tracks To Write Mode dialog, a different control, so its values are not carried. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value"
+            + " Traditional Chinese also accepts the installed MAToolKit translation in the newer release. Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Write` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 32.title`, the same mode in the All Tracks To Write Mode dialog, reads `Écriture` in French and `寫入` in Traditional Chinese. An outside tester's French strip (Creator Studio 13.0.1, macOS 27.3.1) says `Écriture, automation activée` beside a menu that says Write, where the desktop 13.0.1 says Write in both (#2048), so that row's values are carried as well. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value",
+        alsoDerivedFrom: ["logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FAllTracksToWriteMode.strings/en/32.title#value"]
     )
     static let automationModeTrim = LabelSet(
         canonical: "trim",
-        variants: ["트림"],
-        rationale: "Retained automation-mode value tokens after automation-context gating; read-only. The reader tokenizes description/title/value, not AXHelp. The whole QuickHelp Automation Mode Trim Title and unrelated Trim editing/Controller Assignments rows do not establish this popup value; its own value provider remains unidentified. No translated mode is guessed."
+        variants: ["다듬기", "トリム", "Trimmen", "Acortar", "Ajuster", "Taglia", "Recortar", "修剪", "裁剪"],
+        rationale: "Classifies the automation mode Trim, in the strip's automation menu and its group; read-only classifier."
+            + " The menu's Trim item is Logic.framework's Localizable.strings row `Trim`, beside its `Relative`: an outside tester's French Logic 13.0.1 shows `Ajuster` and `Relatif` there while Read, Touch, Latch and Write stay English, which are MAMixer's values in French (#2048). MAMixer, the table of the other modes, has no Trim row. Its ten values are that row's, read from the installed Logic on 2027-01-01; `Trim#mti` holds the same ten. The Korean `트림` this set carried is a whole value nowhere in Logic (Scripts/logic_canon.py locate), so it is gone. The Edit menu's Trim submenu shows the same text, which is why the track-header read keeps its evidence scope. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Trim#value"
     )
     static let automationModeTouch = LabelSet(
         canonical: "touch",
-        variants: ["터치"],
+        variants: ["터치", "Toucher"],
         rationale: "Classifies the track-header automation mode as Touch; read-only classifier."
-            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Touch` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 30.title` also reads Touch in English and differs in French; it is a choice in the All Tracks To Write Mode dialog, a different control, so its values are not carried. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Touch#value"
+            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Touch` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 30.title`, the same mode in the All Tracks To Write Mode dialog, reads `Toucher` in French and is carried too: Write's French value of that dialog stands on a Creator Studio strip (#2048). Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Touch#value",
+        alsoDerivedFrom: ["logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FAllTracksToWriteMode.strings/en/30.title#value"]
     )
     static let automationModeLatch = LabelSet(
         canonical: "latch",
@@ -2850,10 +3016,11 @@ enum AXLocalePolicy {
     )
     static let automationModeRead = LabelSet(
         canonical: "read",
-        variants: ["읽기"],
+        variants: ["읽기", "Lesen"],
         rationale: "Classifies the track-header automation mode as Read; read-only classifier."
-            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Read` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Read#value"
+            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Read` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `PrefsAutomation.strings 20.title`, the same mode in the Automation settings, reads `Lesen` in German and is carried too (#2048). Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Read#value",
+        alsoDerivedFrom: ["logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FPrefsAutomation.strings/en/20.title#value"]
     )
     static let automationModeOff = LabelSet(
         canonical: "off",
@@ -2873,8 +3040,11 @@ enum AXLocalePolicy {
     )
 
     static func matchesSettingPopupValue(_ value: String) -> Bool {
+        #if DEBUG
+        LanguageTrace.parses("settingPopupValue", value)
+        #endif
         // Preserve only the original case-sensitive substring tolerances.
-        settingPopupValue.labels.contains(value)
+        return settingPopupValue.labels.contains(value)
             || ["Preset", "프리셋", "Default", "기본"].contains { value.contains($0) }
     }
 
@@ -3678,6 +3848,14 @@ enum AXLocalePolicy {
     )
 
     /// The strip's EQ thumbnail. It follows its Channel EQ insert's bypass.
+    /// Italian, Portuguese and Traditional Chinese Logic publishes no help, so there the caption names the pop-up before it.
+    static let sideChainCaption = LabelSet(
+        canonical: "Side Chain:",
+        variants: ["사이드 체인:", "サイドチェーン:", "Sidechain:", "Cadena lateral:", "Side Chain\u{00A0}:", "Catena laterale:", "侧链：", "側鏈："],
+        rationale: "The caption in a plug-in window's header; the Side Chain pop-up stands directly before it among the window's children (13.0.1, en and it, 2027-01-01). Compared whole; Portuguese differs from English only in case.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/PluginWindow_SideChain#value"
+    )
+
     static let mixerEQButton = LabelSet(
         canonical: "EQ",
         variants: ["Ecualizador", "ÉG", "Equalizador", "均衡器", "等化器"],
@@ -3710,6 +3888,22 @@ enum AXLocalePolicy {
         variants: ["외부 MIDI", "外部MIDI", "Externes MIDI", "MIDI externo", "MIDI externe", "MIDI esterno", "MIDI Externo", "外部 MIDI"],
         rationale: "Whole lane names for the silent import warning. The track type classifier also contains bare MIDI, which is too broad here.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/External%20MIDI#value"
+    )
+
+    /// The help of the editor's Flex button is this text and its shortcut, `Show/Hide Flex   F`.
+    static let flexToggle = LabelSet(
+        canonical: "Show/Hide Flex",
+        variants: ["Flex 보기/가리기", "Flexを表示/非表示", "Flex ein-/ausblenden", "Mostrar/ocultar Flex", "Afficher/Masquer Flex",
+                   "Mostra/nascondi Flex", "显示/隐藏 Flex", "顯示/隱藏 Flex"],
+        rationale: "Identifies the Flex button of the Audio Track Editor by the beginning of its help. Read in all ten languages by the censuses of 2026-12-12; Portuguese differs from Spanish only in case.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%2FHide%20Flex#value"
+    )
+
+    static let flexPitchMode = LabelSet(
+        canonical: "Flex Pitch",
+        variants: ["Flex 音高"],
+        rationale: "The value of the editor's Flex mode pop-up. Only Traditional Chinese translates it.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Flex%20Pitch#value"
     )
 
     static let positionBar = LabelSet(
@@ -3844,7 +4038,7 @@ enum AXLocalePolicy {
     static let trackTypeDrummer = LabelSet(
         canonical: "drummer",
         variants: ["鼓手"],
-        rationale: "Classifies a drummer track by the shipped Logic Drummer noun; read-only header classifier. The lowercase English containment tolerance remains; this does not establish track/strip association or native locale qualification.",
+        rationale: "Matches the Drummer radio button and the player in a region name exactly, ignoring case. Header classification also uses this noun by containment.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Drummer#value"
     )
     static let trackTypeExternalMIDI = LabelSet(
@@ -4736,6 +4930,9 @@ enum AXLocalePolicy {
     /// a shape instead of verbatim. That is the safe direction and it is why this list being a copy
     /// is tolerable at all; the unsafe direction is not reachable from a missing entry.
     static let allLabelSets: [LabelSet] = [
+        sideChainCaption,
+        flexToggle,
+        flexPitchMode,
         mutedRegionDescription,
         sendButtonPlaceholder,
         externalMIDILane,
@@ -4809,6 +5006,24 @@ enum AXLocalePolicy {
         eventListColumnTrack,
         eventListColumnLength,
         eventPositionAsTimeMenuItem,
+        projectSettingsMenuItem,
+        projectSettingsWindowTitle,
+        smartTempoSettingsMenuItem,
+        projectTempoModeLabel,
+        regionGeneral,
+        regionMore,
+        regionFlex,
+        regionSmartTempo,
+        regionExpanded,
+        regionCollapsed,
+        deleteManualFlexMarkers,
+        regionTempoOff,
+        regionTempoOn,
+        regionAlignBars,
+        regionAlignBeats,
+        keepProjectTempo,
+        adaptProjectTempo,
+        automaticProjectTempo,
         fileMenuBar,
         newProjectMenuItem,
         projectChooserWindowTitle,
@@ -4905,6 +5120,7 @@ enum AXLocalePolicy {
         undoPluginInsertMenuItem,
         tempoMenuItem,
         showTempoListMenuItem,
+        tempoListSegment,
         tempoListColumnTempo,
         tempoListColumnSMPTEPosition,
         tempoListNumberOfItemsLabel,
@@ -5294,11 +5510,11 @@ extension AXLocalePolicy {
 
     static let organizeTokenKeywords: [(String, Set<String>)] = [
         ("vocals", ["vocal", "vocals", "vox", "voice", "bgv", "choir", "gesang", "stimme", "voz", "voix",
-                   "chant", "voce", "coro", "chorus"]),
+                   "chant", "voce", "coro", "chorus", "chœurs", "backings", "백보컬", "코러스", "和声", "和聲"]),
         ("drums", ["drum", "drums", "kick", "snare", "hihat", "hh", "tom", "toms", "overhead", "overheads",
                   "perc", "percussion", "cymbal", "ride", "clap", "schlagzeug", "bateria", "batería",
                   "batterie", "batteria", "caja", "grosse", "kicks", "snares", "hat", "hats", "hihats", "cymbals",
-                  "crash", "claps", "rim", "rimshot", "shaker", "tambourine"]),
+                  "crash", "claps", "rim", "rimshot", "shaker", "tambourine", "킥", "스네어", "キック", "鼓"]),
         ("orchestral", ["strings", "string", "violin", "violins", "viola", "cello", "contrabass", "brass",
                        "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
                        "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",
@@ -5306,20 +5522,22 @@ extension AXLocalePolicy {
         ("bass", ["bass", "sub", "808", "bajo", "basse", "basso", "baixo"]),
         ("guitars", ["guitar", "guitars", "gtr", "gitarre", "guitarra", "guitare", "chitarra"]),
         ("keys", ["piano", "keys", "rhodes", "organ", "epiano", "wurli", "klavier", "orgel", "órgano",
-                 "organo", "orgue", "órgão", "teclado", "clavier", "pianoforte"]),
+                 "organo", "orgue", "órgão", "teclado", "clavier", "pianoforte", "keyboard", "tastiera", "건반"]),
         ("synths", ["synth", "synths", "pad", "pads", "lead", "arp", "pluck", "sintetizador",
-                   "synthé", "sintetizzatore"]),
+                   "synthé", "sintetizzatore", "패드", "리드", "パッド", "リード", "铺底", "鋪底"]),
         ("fx", ["fx", "sfx", "riser", "impact", "sweep", "noise", "efecto", "effet", "effetto",
-               "efeito", "effekt"]),
+               "efeito", "effekt", "effects", "효과", "特效"]),
     ]
     static let organizeSubstringKeywords: [(String, [String])] = [
-        ("vocals", ["ボーカル", "보컬", "人声", "人聲"]),
-        ("drums", ["ドラム", "드럼", "鼓"]),
-        ("orchestral", ["스트링", "弦乐", "弦樂", "バイオリン", "바이올린", "小提琴"]),
+        ("vocals", ["ボーカル", "보컬", "人声", "人聲", "コーラス", "伴唱", "和声部", "和聲部"]),
+        ("drums", ["ドラム", "드럼", "킥드럼", "스네어드럼", "하이햇",
+                   "スネア", "ハイハット", "キックドラム", "底鼓", "大鼓", "小鼓", "军鼓", "軍鼓", "踩镲", "踩鈸", "架子鼓", "爵士鼓"]),
+        ("orchestral", ["스트링", "弦乐", "弦樂", "バイオリン", "바이올린", "小提琴",
+                         "첼로", "브라스", "チェロ", "ブラス", "大提琴", "铜管", "銅管"]),
         ("bass", ["ベース", "베이스", "贝斯", "貝斯", "低音"]),
-        ("guitars", ["ギター", "기타", "吉他"]),
-        ("keys", ["ピアノ", "피아노", "钢琴", "鋼琴", "オルガン", "오르간", "风琴", "風琴"]),
-        ("synths", ["シンセ", "신스", "合成器"]),
-        ("fx", ["効果音", "音效"]),
+        ("guitars", ["ギター", "일렉기타", "통기타", "어쿠스틱 기타", "일렉 기타", "吉他"]),
+        ("keys", ["ピアノ", "피아노", "钢琴", "鋼琴", "オルガン", "오르간", "风琴", "風琴", "키보드", "キーボード", "键盘", "鍵盤"]),
+        ("synths", ["シンセ", "신스", "合成器", "신스패드", "シンセパッド", "合成垫", "合成墊", "主奏", "音垫", "音墊"]),
+        ("fx", ["効果音", "音效", "효과음", "이펙트", "エフェクト", "效果音"]),
     ]
 }

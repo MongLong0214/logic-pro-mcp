@@ -374,7 +374,7 @@ private func runOverlapping(
     initially: Bool,
     first: Bool,
     second: Bool
-) async -> (surface: ToggleSurface, channel: MCUChannel, sleeper: CountingSleeper, replies: (ChannelResult, ChannelResult)) {
+) async throws -> (surface: ToggleSurface, channel: MCUChannel, sleeper: CountingSleeper, replies: (ChannelResult, ChannelResult)) {
     let surface = ToggleSurface(states: [FlagKey(function: toggle.function, track: 2): initially])
     let gate = FirstReadGate(surface: surface)
     let sleeper = CountingSleeper()
@@ -384,7 +384,7 @@ private func runOverlapping(
     let firstTask = Task {
         await channel.execute(operation: toggle.operation, params: ["index": "2", "enabled": "\(first)"])
     }
-    await gate.waitUntilHolding()
+    try await waitForEntry(of: firstTask) { await gate.waitUntilHolding() }
     let secondDone = CompletionFlag()
     let secondTask = Task {
         let reply = await channel.execute(operation: toggle.operation, params: ["index": "2", "enabled": "\(second)"])
@@ -1165,7 +1165,7 @@ struct Issue1020MCUStripButtonSetTests {
     /// lock the second request reads the state the first one left and sends nothing.
     @Test(arguments: toggles)
     func twoConcurrentEnablesOnAnOffTrackPressOnceAndLeaveItOn(_ toggle: Issue1020Toggle) async throws {
-        let run = await runOverlapping(toggle, initially: false, first: true, second: true)
+        let run = try await runOverlapping(toggle, initially: false, first: true, second: true)
 
         // One press and its release on strip 2, and no bank byte: track 2 is on bank 0.
         #expect(await run.surface.sentBytes == pressPair(toggle.function, strip: 2))
@@ -1217,7 +1217,7 @@ struct Issue1020MCUStripButtonSetTests {
     /// "already off", and the parked press then left the track on.
     @Test(arguments: toggles)
     func aConcurrentEnableThenDisableEndsAtTheLaterValueAndBothRepliesAreTrue(_ toggle: Issue1020Toggle) async throws {
-        let run = await runOverlapping(toggle, initially: false, first: true, second: false)
+        let run = try await runOverlapping(toggle, initially: false, first: true, second: false)
 
         #expect(await run.surface.sentBytes == pressPair(toggle.function, strip: 2) + pressPair(toggle.function, strip: 2))
         #expect(bit(await run.surface.read(toggle.function, track: 2)) == "off")

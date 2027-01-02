@@ -149,7 +149,7 @@ struct Issue982UnreadChildrenTests {
     /// slot, top-down in the order the ids give them.
     static func frameSlotRow(_ b: FakeAXRuntimeBuilder, _ el: AXUIElement, _ id: Int) {
         b.setAttribute(el, kAXPositionAttribute as String, axPoint(100, 300 + CGFloat(id % 100) * 20))
-        b.setAttribute(el, kAXSizeAttribute as String, axSize(58, 16))
+        b.setAttribute(el, kAXSizeAttribute as String, axSize(58, 20))
     }
 
     static func occupiedSlot(_ b: FakeAXRuntimeBuilder, _ id: Int, name: String) -> AXUIElement {

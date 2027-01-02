@@ -257,6 +257,7 @@ extension ChannelRouter {
         "edit.join":                  [.accessibility],
         // record_sequence's target form only; no tool command reaches it.
         "edit.move_to_focused_track": [.accessibility],
+        "edit.region_tempo":          [.accessibility],
         "edit.quantize":              [.accessibility],
         "edit.bounce_in_place":       [.accessibility],
         "edit.normalize":             [.accessibility],
@@ -280,6 +281,7 @@ extension ChannelRouter {
         "project.save_as":            [.accessibility],
         "project.close":              [.accessibility],
         "project.get_info":           [.accessibility],
+        "project.tempo_mode":         [.accessibility],
         "project.set_tempo_event":    [.accessibility],
         "project.get_tempo_map":      [.accessibility],
         // Accessibility only: a key would open the panel without the caller's settings, folder and name.

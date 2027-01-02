@@ -52,17 +52,17 @@ struct Issue1911ServeBeforeBringUpTests {
         var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
     }
 
-    @Test("bring-up blocked 30 s: initialize and tools/list answer at once, a tool call and resource read are refused on timeout")
-    func servesWhileBringUpBlocks() async throws {
+    @Test("only valid calls, reads and subscriptions trigger bring-up", arguments: ["tools/call", "resources/read", "resources/subscribe"])
+    func servesWhileBringUpBlocks(first: String) async throws {
         var input: [Int32] = [-1, -1], output: [Int32] = [-1, -1]
         #expect(pipe(&input) == 0)
         #expect(pipe(&output) == 0)
         defer { for fd in [input[0], output[0], output[1]] { close(fd) } }
 
-        let channelsStarted = Flag()
+        let channelsStarted = Flag(), maintenance = Flag()
         let (inRead, outWrite) = (input[0], output[1])
         let overrides = LogicProServerRuntimeOverrides(
-            cleanupStartupArtifacts: {},
+            cleanupStartupArtifacts: { maintenance.set() },
             startPorts: { try await Task.sleep(nanoseconds: 30_000_000_000) },
             registerChannels: {},
             startChannels: {
@@ -88,25 +88,42 @@ struct Issue1911ServeBeforeBringUpTests {
         defer { running.cancel() }
 
         Self.send(input[1], Self.initialize)
-        let initReply = await Self.reply(output[0], polls: 5) { $0.contains(#""id":1"#) }
+        let initReply = await Self.reply(output[0], polls: 5) { $0.contains("\n") }
         #expect(initReply.contains(#""result""#), "no initialize reply within 1 s: \(initReply)")
         Self.send(input[1], Self.initialized)
 
         Self.send(input[1], Self.listTools)
-        let listReply = await Self.reply(output[0], polls: 5) { $0.contains(#""id":2"#) }
+        let listReply = await Self.reply(output[0], polls: 5) { $0.contains("\n") }
         #expect(listReply.contains("logic_system"), "no tools/list reply within 1 s")
 
-        Self.send(input[1], Self.callTool)
-        let callReply = await Self.reply(output[0], polls: 15) { $0.contains(#""id":3"#) }
-        #expect(callReply.contains("channels_exhausted"), "tool call was not refused: \(callReply)")
-        #expect(callReply.contains("timed_out"))
-        #expect(!channelsStarted.isSet, "the fake bring-up should still be blocked in startPorts")
-
-        // resources/read waits on the same readiness and says why instead of an empty answer.
-        Self.send(input[1], Self.readResource)
-        let readReply = await Self.reply(output[0], polls: 15) { $0.contains(#""id":4"#) }
-        #expect(readReply.contains("channels_exhausted"), "resource read was not refused: \(readReply)")
-        #expect(readReply.contains("timed_out"))
+        for (i, request) in [
+            #""method":"ping""#,
+            #""method":"prompts/list""#,
+            #""method":"prompts/get","params":{"name":"missing"}"#,
+            #""method":"resources/list""#,
+            #""method":"resources/templates/list""#,
+            #""method":"resources/subscribe","params":{"uri":"logic://unknown"}"#,
+            #""method":"resources/read","params":{"uri":"logic://unknown"}"#,
+            #""method":"tools/call","params":{"name":"logic_mixer","arguments":{"command":"set_plugin_param"}}"#,
+            #""method":"tools/call","params":{"name":"missing","arguments":{"command":"help"}}"#,
+            #""method":"tools/call","params":{"name":"logic_system","arguments":{}}"#,
+            #""method":"tools/call","params":{"name":"logic_system","arguments":{"command":"missing"}}"#,
+            #""method":"tools/call","params":{"name":"logic_system","arguments":{"command":"setup_arm_key"}}"#,
+            #""method":"tools/call","params":{"name":"logic_system","arguments":{"command":"setup_midi_key_commands"}}"#,
+            #""method":"tools/call","params":{"name":"logic_system","arguments":{"command":"setup_control_surface"}}"#,
+        ].enumerated() {
+            Self.send(input[1], Self.frame(#"{"jsonrpc":"2.0","id":\#(10+i),\#(request)}"#))
+            let response = await Self.reply(output[0], polls: 15) { $0.contains("\n") }
+            #expect(!response.isEmpty)
+            #expect(!maintenance.isSet, "unnecessary bring-up for \(request)")
+        }
+        let subscribe = Self.frame(#"{"jsonrpc":"2.0","id":5,"method":"resources/subscribe","params":{"uri":"logic://transport/state"}}"#)
+        Self.send(input[1], first == "tools/call" ? Self.callTool : first == "resources/read" ? Self.readResource : subscribe)
+        let reply = await Self.reply(output[0], polls: 15) { $0.contains("\n") }
+        #expect(reply.contains("channels_exhausted"), "no refusal for \(first): \(reply)")
+        #expect(reply.contains("timed_out"))
+        #expect(maintenance.isSet)
+        #expect(!channelsStarted.isSet)
 
         // Shutdown while bring-up is still blocked: stdin EOF ends the run within the grace.
         close(input[1])
@@ -154,7 +171,7 @@ struct Issue1911BringUpOffPoolTests {
         _ = semaphore.wait(timeout: .now() + .seconds(seconds))
     }
 
-    @Test("a bring-up blocked on a semaphore runs on its own queue; initialize and tools/list still answer")
+    @Test("a first demand blocked on a semaphore runs on its own queue")
     func answersWhileBringUpBlocksAThread() async throws {
         guard #available(macOS 15.0, *) else { return }
         var input: [Int32] = [-1, -1], output: [Int32] = [-1, -1]
@@ -202,12 +219,15 @@ struct Issue1911BringUpOffPoolTests {
 
         let send = { (data: Data) in _ = data.withUnsafeBytes { Darwin.write(input[1], $0.baseAddress, $0.count) } }
         send(Self.frame(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"issue1911","version":"0"}}}"#))
-        let initReply = await Self.reply(output[0]) { $0.contains(#""id":1"#) }
+        let initReply = await Self.reply(output[0]) { $0.contains("\n") }
         #expect(initReply.contains(#""result""#), "no initialize reply within 1 s while bring-up blocked a thread")
         send(Self.frame(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#))
         send(Self.frame(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
-        let listReply = await Self.reply(output[0]) { $0.contains(#""id":2"#) }
+        let listReply = await Self.reply(output[0]) { $0.contains("\n") }
         #expect(listReply.contains("logic_system"), "no tools/list reply within 1 s")
+        #expect(queueLabel.value == nil)
+        send(Self.frame(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"logic_system","arguments":{"command":"help"}}}"#))
+        _ = await Self.reply(output[0]) { $0.contains("timed_out") }
         #expect(queueLabel.value == "logic-pro-mcp.bring-up", "bring-up ran on \(queueLabel.value ?? "nil")")
         close(input[1])
     }
@@ -229,4 +249,28 @@ struct Issue1911BringUpOffPoolTests {
             }
         }
     }
+}
+
+@Test func reservationIsRetryableAndOnlyTheOwnersDescendantsAreExempt() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let fd = open(url.path, O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR)
+    try #require(fd >= 0)
+    defer { close(fd); try? FileManager.default.removeItem(at: url) }
+    let ready = StartupReadiness()
+    ready.arm(usage: LogicUseLock(path: url.path)) { ready.markReady() }
+    try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+    let owner = Array(String(getppid()).utf8)
+    try #require(owner.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == owner.count)
+    let descendant = LogicUseLock(path: url.path)
+    #expect(descendant.canStart())
+    try #require(ftruncate(fd, 0) == 0)
+    #expect(await ready.wait(timeout: 0.01) == .reserved)
+    #expect(ready.current == .pending)
+    try #require(flock(fd, LOCK_UN) == 0)
+    #expect(await ready.wait(timeout: 2) == .ready)
+    #expect(LogicUseLock(path: url.path).canStart())
+    withExtendedLifetime(ready) {
+        #expect(flock(fd, LOCK_EX | LOCK_NB) != 0)
+    }
+    #expect(LogicUseLock(path: url.appendingPathComponent("missing").path).canStart())
 }

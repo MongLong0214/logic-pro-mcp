@@ -277,8 +277,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
         case unavailable(String)
     }
 
-    /// All channel creators in one process share one lifetime claim. A denied
-    /// process never retries into a partial group when another owner exits.
+    /// All channel creators share one lifetime claim. Only a successful claim persists.
     /// The separate creation lease still protects each census/create sequence.
     final class ProcessGroup: @unchecked Sendable {
         private let stateLock = NSLock()
@@ -295,8 +294,8 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
 
         func acquire() -> Acquisition {
             stateLock.lock()
-            if group == nil { group = acquireGroup() }
-            let decision = group!
+            let decision = group ?? acquireGroup()
+            if case .acquired = decision { group = decision }
             stateLock.unlock()
             switch decision {
             case .held: return .held
@@ -323,7 +322,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
     }
 
     private static let processGroup = ProcessGroup(
-        acquireGroup: { acquireFile(named: "logic-pro-mcp-virtual-midi-group-ownership.lock") },
+        acquireGroup: { acquireFile(named: DoctorOwner.filename) },
         acquireCreation: { acquireFile(named: "logic-pro-mcp-virtual-midi-ownership.lock") }
     )
 
@@ -346,7 +345,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent(name)
             .path
-        let descriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        let descriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else {
             // Without a lock file there is no safe cross-process exclusion, so
             // callers degrade and refuse creation rather than risk a twin.
@@ -360,6 +359,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
             }
             return .unavailable("could not acquire virtual MIDI ownership lock (errno \(lockError))")
         }
+        if name == DoctorOwner.filename { DoctorOwner.record(descriptor) }
         return .acquired(Self(releaseAction: {
             _ = flock(descriptor, LOCK_UN)
             _ = close(descriptor)

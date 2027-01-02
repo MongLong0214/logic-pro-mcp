@@ -769,7 +769,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
         extras["observed_after"] = [transportStateSummary(settled), transportStateSummary(confirming)]
         extras["observed_isPlaying"] = confirming.isPlaying
-        extras["observed_position"] = confirming.position
+        extras["observed_position"] = confirming.positionReadback?.value
         if settled.isPlaying, confirming.isPlaying, stillAfter {
             return toolTextResult(.success(HonestContract.encodeStateA(extras: extras)))
         }
@@ -1003,7 +1003,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         pollAttempts: Int,
         writePayload: Any
     ) -> [String: Any] {
-        [
+        var extras: [String: Any] = [
             "operation": "transport.stop",
             "requested_state": "stopped",
             "verify_source": "ax_transport_state",
@@ -1011,10 +1011,11 @@ struct TransportDispatcher: OperationTraceDispatching {
             "poll_attempts": pollAttempts,
             "observed_isPlaying": state.isPlaying,
             "observed_isRecording": state.isRecording,
-            "observed_position": state.position,
-            "observed_time_position": state.timePosition,
             "write_result": writePayload,
         ]
+        extras["observed_position"] = state.positionReadback?.value
+        extras["observed_time_position"] = state.timePosition
+        return extras
     }
 
     private static func cacheAgeExtra(for state: TransportState) -> Any {
@@ -1066,25 +1067,38 @@ struct TransportDispatcher: OperationTraceDispatching {
     ///   lands on the request.
     ///
     /// A post-write match alone is never enough: it can predate this request.
-    private static func handleGotoPosition(
+    static func handleGotoPosition(
         requestedPosition: String,
         router: ChannelRouter,
         cache: StateCache,
-        traceID: TraceID?
+        traceID: TraceID?,
+        markerSource: PositionSource? = nil
     ) async -> CallTool.Result {
-        let beforeTransport = await liveTransportState(router: router, cache: cache, retrySeekBaseline: true)
+        guard let beforeTransport = await liveTransportState(router: router, cache: cache, retrySeekBaseline: true) else {
+            return toolStateCResult(
+                .readbackUnavailable,
+                hint: "Could not read the live transport before moving the playhead. No seek was sent.",
+                extras: [
+                    "operation": "transport.goto_position", "requested": requestedPosition,
+                    "pre_write_readback": "transport_unavailable", "verification_source": "transport_state",
+                    "write_attempted": false, "safe_to_retry": true,
+                ]
+            )
+        }
         if let unchanged = gotoPositionUnchangedResult(
             requestedPosition: requestedPosition,
             beforeTransport: beforeTransport
         ) { return unchanged }
 
-        // A failed or partial pre-read is not evidence of absence. It only removes the option to
-        // certify a later matching read as this call's effect; the requested operation still runs.
-        let result = await withWriteBoundaryArmed(traceID) {
+        var result = await withWriteBoundaryArmed(traceID) {
             await router.route(
                 operation: "transport.goto_position",
                 params: ["position": requestedPosition]
             )
+        }
+        if let markerSource, !markerSource.isCanonical {
+            let merged = NavigateDispatcher.mergeMarkerUncertainty(into: result.message, source: markerSource)
+            result = result.isSuccess ? .success(merged) : .error(merged)
         }
         return await finalizeGotoPositionResult(
             result,
@@ -1472,19 +1486,20 @@ struct TransportDispatcher: OperationTraceDispatching {
         cache: StateCache,
         retrySeekBaseline: Bool = false
     ) async -> TransportState? {
+        // A seek gets one more live sample if the first failed, was superseded,
+        // or lacked a position. Never retry the write or substitute cached state.
+        if retrySeekBaseline {
+            let first = await liveTransportState(router: router, cache: cache)
+            if first?.positionReadback != nil || Task.isCancelled { return first }
+        }
         let version = await cache.currentVersion(for: .transport)
         let readback = await router.route(operation: "transport.get_state")
         guard readback.isSuccess,
-              let transport = decodeJSONValue(TransportState.self, from: readback.message) else {
+              let transport = decodeJSONValue(TransportState.self, from: readback.message),
+              await cache.updateTransport(transport, ifCurrent: version) else {
             return nil
         }
-        let current = await cache.updateTransport(transport, ifCurrent: version)
-        // Immediately after winding the first LCD sample can be incomplete
-        // or superseded. Only another live read can establish the baseline.
-        if retrySeekBaseline, !Task.isCancelled, !current || transport.positionReadback == nil {
-            return await liveTransportState(router: router, cache: cache)
-        }
-        return current ? transport : nil
+        return transport
     }
 
     private enum VerifiedTransportAction: String {
@@ -1699,24 +1714,24 @@ struct TransportDispatcher: OperationTraceDispatching {
         if let isRecording = dict["isRecording"] as? Bool { state.isRecording = isRecording }
         if let isCycleEnabled = dict["isCycleEnabled"] as? Bool { state.isCycleEnabled = isCycleEnabled }
         if let isMetronomeEnabled = dict["isMetronomeEnabled"] as? Bool { state.isMetronomeEnabled = isMetronomeEnabled }
-        if let tempo = dict["tempo"] as? Double { state.tempo = tempo }
+        if let raw = dict["tempo"], let tempo = JSONInspector.number(of: raw) {
+            state.tempo = tempo
+            state.observedTempo = tempo
+        }
         if let position = dict["position"] as? String { state.position = position }
         if let readback = dict["positionReadback"] as? [String: Any],
            let data = try? JSONSerialization.data(withJSONObject: readback) {
             state.positionReadback = try? JSONDecoder().decode(TransportPositionReadback.self, from: data)
         }
         if let timePosition = dict["timePosition"] as? String { state.timePosition = timePosition }
-        if let sampleRate = dict["sampleRate"] as? Int { state.sampleRate = sampleRate }
         return state
     }
 
     private static func transportStateSummary(_ state: TransportState) -> [String: Any] {
-        [
-            "isPlaying": state.isPlaying,
-            "isRecording": state.isRecording,
-            "position": state.position,
-            "tempo": state.tempo
-        ]
+        var summary: [String: Any] = ["isPlaying": state.isPlaying, "isRecording": state.isRecording]
+        summary["position"] = state.positionReadback?.value
+        summary["tempo"] = state.observedTempo
+        return summary
     }
 
     private static func jsonValue(from text: String) -> Any {

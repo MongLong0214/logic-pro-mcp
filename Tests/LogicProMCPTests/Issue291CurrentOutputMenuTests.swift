@@ -538,10 +538,9 @@ struct Issue291OwnedCurrentOutputTests {
     @Test("Ordinary output read custody and cleanup-only custody stay distinct",
           arguments: ["transient_current_index", "unread_source", "wrong_root", "preexisting_popup",
                       "changed_pid", "changed_window", "changed_document", "changed_strip",
-                      "menu_multiplicity", "label_before_press", "missing_cancel", "cancel_not_closing"])
+                      "menu_multiplicity", "missing_cancel", "cancel_not_closing"])
     func ordinaryOutputPopupRetirementUsesOnlyBoundedCustody(_ fault: String) async throws {
         final class Probe: @unchecked Sendable {
-            var mixerReadsBeforePress = 0
             var mixerReadsAfterPress = 0
             var changed = false
         }
@@ -559,14 +558,7 @@ struct Issue291OwnedCurrentOutputTests {
         if fault == "preexisting_popup" { f.b.setChildren(f.mixer, f.strips + [f.root]) }
         if fault == "missing_cancel" { f.b.setActionNames(f.root, []) }
         f.onChildrenResultRead = { node in
-            guard CFEqual(node, f.mixer) else { return }
-            if f.mutations.isEmpty {
-                probe.mixerReadsBeforePress += 1
-                if fault == "label_before_press", probe.mixerReadsBeforePress == 7 {
-                    f.b.setAttribute(f.outputs[0], kAXDescriptionAttribute as String, "Output 3-4")
-                }
-                return
-            }
+            guard CFEqual(node, f.mixer), !f.mutations.isEmpty else { return }
             probe.mixerReadsAfterPress += 1
             guard probe.mixerReadsAfterPress >= 2, !probe.changed else { return }
             probe.changed = true
@@ -628,11 +620,51 @@ struct Issue291OwnedCurrentOutputTests {
                 AccessibilityChannel.checkedOutputPopupMenus(in: f.mixer, runtime: f.logic.ax)?.isEmpty as Bool?)
             #expect(popupMenusAreEmpty)
         }
-        if fault == "label_before_press" || fault == "preexisting_popup" {
+        if fault == "preexisting_popup" {
             #expect(f.mutations.isEmpty)
         }
         if fault == "cancel_not_closing" { #expect(body["popup_menu_state"] as? String == "not_restored") }
         #expect(!f.mutations.contains { CFEqual($0.0, f.pair) && $0.1 == kAXPressAction as String })
+    }
+
+    @Test("An output label that changes after the last look at the screen is not pressed")
+    func aLabelChangedAtThePressBoundaryIsNotPressed() async throws {
+        final class Looks: @unchecked Sendable { var beforePress = 0 }
+        func read(changingAtLook changed: Int?) async throws
+            -> (fixture: Issue291PhysicalStripReferenceTests.Fixture, looks: Int, body: [String: Any]) {
+            let f = try Issue291PhysicalStripReferenceTests.Fixture()
+            defer { try? FileManager.default.removeItem(at: f.bundle) }
+            prepare(f)
+            f.b.setAttribute(f.app, kAXFrontmostAttribute as String, true)
+            let looks = Looks(), base = f.logic
+            let runtime = AXLogicProElements.Runtime(logicProPID: base.logicProPID, ax: base.ax,
+                onScreenWindowList: {
+                    if f.mutations.isEmpty {
+                        looks.beforePress += 1
+                        if looks.beforePress == changed {
+                            f.b.setAttribute(f.outputs[0], kAXDescriptionAttribute as String, "Output 3-4")
+                        }
+                    }
+                    return base.onScreenWindowList()
+                }, focusedApplicationPID: base.focusedApplicationPID)
+            let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
+                strip: f.strips[0], document: f.bundle.absoluteString)
+            let result = await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
+                await AXMixerStripBinding.$current.withValue(binding) {
+                    await AccessibilityChannel.getOutputVerified(params: [:], runtime: runtime, timing: .immediate)
+                }
+            }
+            return (f, looks.beforePress, try #require(sharedJSONObject(result.message)))
+        }
+        // The undisturbed read says which look is the last one, so another search order cannot move the change.
+        let clean = try await read(changingAtLook: nil)
+        #expect(clean.body["state"] as? String == "A", "\(clean.body)")
+        #expect(clean.looks > 0)
+        let late = try await read(changingAtLook: clean.looks)
+        #expect(late.looks == clean.looks)
+        #expect(late.body["state"] as? String == "C", "\(late.body)")
+        #expect(late.body["current_output"] as? [String: Any] == nil)
+        #expect(late.fixture.mutations.isEmpty)
     }
 
     @Test("A captured Mixer-child Logic 13 popup survives modal semantic retirement only for read and cleanup",
@@ -752,6 +784,7 @@ struct Issue291OwnedCurrentOutputTests {
                 }) else { return windows }
                 probe.postPressCGReads += 1
                 guard probe.postPressCGReads == 1 else { return windows }
+                Thread.sleep(forTimeInterval: 0.12) // Longer than the 100 ms popup wait.
                 return windows.filter {
                     ($0[kCGWindowLayer as String] as? NSNumber)?.intValue
                         != LogicOnScreenWindows.popupMenuLevel
@@ -1008,6 +1041,16 @@ struct Issue291OwnedCurrentOutputTests {
             [row], logicPID: 2_910_900) == nil)
     }
 
+    // Charge one simulated millisecond per clock sample, even with a zero
+    // sleep interval. A permanently open popup must still exhaust the bound.
+    private func popupCloseClock() -> @Sendable () -> Date {
+        let clock = TestReadbackClock()
+        return {
+            clock.timing.sleep(1_000)
+            return Date(timeIntervalSinceReferenceDate: clock.now)
+        }
+    }
+
     @Test("Captured Mixer-child publication accepts only its later exact bounded closure")
     func mixerChildPopupRecordsDelayedExactClosure() async throws {
         final class Probe: @unchecked Sendable { var postCancelMixerReads = 0 }
@@ -1050,7 +1093,7 @@ struct Issue291OwnedCurrentOutputTests {
             strip: f.strips[0], document: f.bundle.absoluteString)
         let timing = AccessibilityChannel.OutputAssignmentTiming(
             popupOpenTimeoutMs: 0, popupCloseTimeoutMs: 100,
-            readbackTimeoutMs: 0, pollIntervalMs: 0)
+            readbackTimeoutMs: 0, pollIntervalMs: 0, closeNow: popupCloseClock())
         let result = await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
             await AXMixerStripBinding.$current.withValue(binding) {
                 await AccessibilityChannel.getOutputVerified(params: [:], runtime: runtime, timing: timing)
@@ -1119,7 +1162,7 @@ struct Issue291OwnedCurrentOutputTests {
             }, focusedApplicationPID: base.focusedApplicationPID)
         let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: f.strips[0], document: f.bundle.absoluteString)
         let timing = AccessibilityChannel.OutputAssignmentTiming(popupOpenTimeoutMs: 0, popupCloseTimeoutMs: 100,
-                                                                readbackTimeoutMs: 0, pollIntervalMs: 1)
+                                                                readbackTimeoutMs: 0, pollIntervalMs: 1, closeNow: popupCloseClock())
         let result = await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
             await AXMixerStripBinding.$current.withValue(binding) {
                 await AccessibilityChannel.getOutputVerified(params: [:], runtime: runtime, timing: timing)

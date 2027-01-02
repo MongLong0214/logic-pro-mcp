@@ -92,6 +92,7 @@ actor ChannelRouter {
             switch params["action"] {
             case "read": return false
             case "create": return params["indices"]?.isEmpty != false
+            case "move": return params["indices"]?.isEmpty != false || params["after_index"] == nil
             case "flatten": return params["stack_index"]?.isEmpty != false
             default: return true
             }
@@ -124,6 +125,7 @@ actor ChannelRouter {
     private var mcuStartTask: (id: UUID, task: Task<String?, Never>)?
     private var midiGroupDeferred = false
     private var midiGroupStartTask: (id: UUID, task: Task<Void, Never>)?
+    private var heldMIDIPorts: Set<ChannelID> = []
     private var midiGroupStartFailures: [ChannelID: String] = [:]
     private var stopping = false
     private static let deferredMIDIGroup: Set<ChannelID> = [.midiKeyCommands, .scripter, .coreMIDI]
@@ -231,8 +233,8 @@ actor ChannelRouter {
         !stopping && isCurrentChannel(channel, id: .midiKeyCommands)
     }
 
-    private func startDeferredMIDIGroupIfNeeded() async {
-        guard midiGroupDeferred else { return }
+    private func startDeferredMIDIGroupIfNeeded(retryHeld: Bool = true) async {
+        guard !stopping, midiGroupDeferred || (retryHeld && !heldMIDIPorts.isEmpty) || midiGroupStartTask != nil else { return }
         let start: (id: UUID, task: Task<Void, Never>)
         if let existing = midiGroupStartTask {
             start = existing
@@ -251,13 +253,22 @@ actor ChannelRouter {
     }
 
     private func performDeferredMIDIGroupStart() async {
-        for id in channelStartOrder where Self.deferredMIDIGroup.contains(id) {
+        let pending = midiGroupDeferred ? Self.deferredMIDIGroup : heldMIDIPorts
+        for id in channelStartOrder where pending.contains(id) {
             guard !stopping else { return }
             guard let channel = channels[id] else { continue }
             do {
                 try await channel.start()
-                Log.info("Channel \(id.rawValue) started on first MIDI demand", subsystem: "router")
+                heldMIDIPorts.remove(id)
+                midiGroupStartFailures[id] = nil
+                Log.info("Channel \(id.rawValue) started on MIDI demand", subsystem: "router")
             } catch {
+                if (error as? MIDIPortError)?.heldElsewhere == true ||
+                    (error as? MIDIEngineError)?.heldElsewhere == true {
+                    heldMIDIPorts.insert(id)
+                } else {
+                    heldMIDIPorts.remove(id)
+                }
                 midiGroupStartFailures[id] = String(describing: error)
                 Log.warn("Channel \(id.rawValue) failed deferred start: \(error)", subsystem: "router")
             }
@@ -280,6 +291,7 @@ actor ChannelRouter {
         }
         midiGroupStartTask = nil
         midiGroupStartFailures = [:]
+        heldMIDIPorts.removeAll()
         midiGroupDeferred = channelStartOrder.contains(where: Self.deferredMIDIGroup.contains)
     }
 
@@ -299,11 +311,25 @@ actor ChannelRouter {
 
     static var mcuUsePermitted: Bool { mcuDenial == nil }
 
+    /// Set while a level goes to a strip that was made in the same request. Logic moves the fader of such a strip by the
+    /// first step, but the surface got no answer to it: 3 of 3 with 0.4 s to wait, one of them again with 2 s (13.0.1,
+    /// 2026-12-31). The strip's own slider took all of 22 levels.
+    @TaskLocal static var newStrip = false
+
     private func mcuRefusal(_ operation: String) -> ChannelResult? {
         let shutdown: (HonestContract.FailureError, String)? = stopping ? (.cancelled, "MCU shutdown") : nil
         guard let (error, hint) = Self.mcuDenial ?? shutdown else { return nil }
         return .error(HonestContract.encodeStateC(error: error, hint: hint,
             extras: ["operation": operation, "write_attempted": false]))
+    }
+
+    /// Takes the surface's port away and gives it back, as a new start of the server does. Logic greets a bound
+    /// surface whose port appears; it does not answer a Device Query on a port it knows (13.0.1, 2027-01-01).
+    /// Returns why the port did not come back.
+    func replugMCU(gap: Duration = .milliseconds(300)) async -> String? {
+        guard !stopping, Self.mcuDenial == nil, let mcu = channels[.mcu] as? MCUChannel else { return nil }
+        do { try await mcu.replug(gap: gap) } catch { return String(describing: error) }
+        return nil
     }
 
     /// Endpoint publication is an explicit setup side effect, or a reached MCU write rung.
@@ -487,12 +513,15 @@ actor ChannelRouter {
 
         // An explicit Mackie request must never fall through to a different writer (#862).
         let configuredChain: [ChannelID]
-        if operation == "transport.stop", stopRequiresPlaybackRead {
+        if AXMixerStripBinding.current != nil, operation.hasPrefix("plugin."), params["mixer_strip_index"] != nil {
+            // OSC and MCU select Arrange tracks. Only AX can use the retained strip.
+            configuredChain = defaultChain.filter { $0 == .accessibility }
+        } else if operation == "transport.stop", stopRequiresPlaybackRead {
             configuredChain = defaultChain.filter { $0 == .accessibility }
         } else if operation == "plugin.set_param_verified", params["unit"] == MCUChannel.pluginUnit {
             configuredChain = [.mcu]
         } else if (operation == "mixer.set_volume" || operation == "mixer.set_pan"),
-                  AXMixerStripBinding.current != nil || !(channels[.mcu] is MCUChannel) {
+                  AXMixerStripBinding.current != nil || Self.newStrip || !(channels[.mcu] is MCUChannel) {
             // Only MCUChannel binds a selected strip by LCD name and motor feedback.
             // A channel ID alone cannot authorize an indexed level write.
             configuredChain = defaultChain.filter { $0 != .mcu }
@@ -533,7 +562,7 @@ actor ChannelRouter {
         }
 
         if !Self.deferredMIDIGroup.isDisjoint(with: restrictedTableChain) {
-            await startDeferredMIDIGroupIfNeeded()
+            await startDeferredMIDIGroupIfNeeded(retryHeld: operation.hasPrefix("midi."))
             guard !stopping else {
                 return .error(HonestContract.encodeStateC(
                     error: .cancelled,
@@ -600,7 +629,7 @@ actor ChannelRouter {
             return result
         }
         if operation == "track.select" || operation == "track.rename" ||
-            (operation == "track.stack" && params["action"] == "create") ||
+            (operation == "track.stack" && (params["action"] == "create" || params["action"] == "move")) ||
             (chain.contains(.osc) && channels[.osc] != nil),
            let runtime = (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime {
             return await ControlSelection.withRegions(nil, operation: operation, runtime: runtime) {
@@ -655,7 +684,7 @@ actor ChannelRouter {
                     return .error(HonestContract.encodeStateC(
                         error: .portUnavailable,
                         hint: "Channel \(channelID.rawValue) failed deferred startup: \(failure)",
-                        extras: ["operation": operation]
+                        extras: ["operation": operation, "write_attempted": false]
                     ))
                 }
                 lastError = "Channel \(channelID.rawValue): deferred startup failed: \(failure)"
@@ -670,9 +699,14 @@ actor ChannelRouter {
                 }
             }
 
-            var health = channelID == .mcu && mcuDeferred
-                ? ChannelHealth.unavailable("MCU is deferred until an MCU write or consented setup")
-                : await channel.healthCheck()
+            var health: ChannelHealth
+            if channelID == .mcu && mcuDeferred {
+                health = .unavailable("MCU is deferred until an MCU write or consented setup")
+            } else if let osc = channel as? OSCChannel {
+                health = await osc.connectionHealthForRequest()
+            } else {
+                health = await channel.healthCheck()
+            }
             // #1692: a just-started MCU has had no time to hear from Logic. Wait (bounded) for its
             // first feedback before refusing, so the first MCU call of a session is not lost.
             // Passive reads stay observational: they never wait or ask Logic again.
@@ -680,6 +714,10 @@ actor ChannelRouter {
                let mcu = channel as? MCUChannel,
                await mcu.awaitFirstFeedback() != nil {
                 health = await channel.healthCheck()
+            }
+            if health.available, let mcu = channel as? MCUChannel,
+               await mcu.awaitInitialDisplay(for: operation) {
+                health = await mcu.healthCheck()
             }
             guard health.available else {
                 if operationReadyChannels.contains(channelID) {
@@ -956,6 +994,8 @@ actor ChannelRouter {
                 report[id] = .unavailable("MCU is deferred until an MCU write or consented setup")
             } else if Self.deferredMIDIGroup.contains(id), midiGroupDeferred {
                 report[id] = .unavailable("MIDI endpoint startup is deferred until routed demand")
+            } else if heldMIDIPorts.contains(id) {
+                report[id] = .unavailable("MIDI port held by another server, tried again at the next MIDI command")
             } else if let failure = midiGroupStartFailures[id] {
                 report[id] = .unavailable("Deferred MIDI endpoint startup failed: \(failure)")
             } else if askingLogic, let ax = channel as? AccessibilityChannel {

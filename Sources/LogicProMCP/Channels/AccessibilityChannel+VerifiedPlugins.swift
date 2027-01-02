@@ -199,13 +199,17 @@ extension AccessibilityChannel {
         return result.with(message: text)
     }
 
+    private static func pluginPosition(_ params: [String: String]) -> String? {
+        AXMixerStripBinding.current == nil ? params["track"] : params["mixer_strip_index"]
+    }
+
     private static func inventoryReply(
         params: [String: String],
         runtime: AXLogicProElements.Runtime,
         revealMixer: MixerRevealAction
     ) async -> ChannelResult {
         let operation = "logic_plugins.get_inventory"
-        guard let trackRaw = params["track"] ?? params["track_index"] ?? params["index"],
+        guard let trackRaw = pluginPosition(params) ?? params["track_index"] ?? params["index"],
               let track = Int(trackRaw), track >= 0 else {
             return .error(HonestContract.encodeV2StateC(
                 error: .invalidParams,
@@ -218,6 +222,7 @@ extension AccessibilityChannel {
             ))
         }
 
+        let positionKey = AXMixerStripBinding.current == nil ? "track" : "mixer_strip_index"
         let fetchedAt = ISO8601DateFormatter.cacheFormatter.string(from: Date())
         let revealRequested: Bool
         switch params["reveal_mixer"] {
@@ -233,7 +238,9 @@ extension AccessibilityChannel {
         // strip cannot be located — there is nothing to enumerate, so this is
         // State B `readback_unavailable` rather than a fabricated empty chain.
         let ensuredMixer: (mixer: AXUIElement?, result: MixerRevealResult)
-        if let observed = mixerWithoutRevealForInventory(
+        if let held = AXMixerStripBinding.current {
+            ensuredMixer = (held.mixer, .alreadyVisible)
+        } else if let observed = mixerWithoutRevealForInventory(
             runtime: runtime, revealRequested: revealRequested
         ) {
             ensuredMixer = observed
@@ -250,7 +257,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "ax_subtree_unreadable",
@@ -270,7 +277,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": reveal.windowUnavailable ? "logic_window_unavailable" : "mixer_not_visible",
@@ -299,13 +306,13 @@ extension AccessibilityChannel {
         }
         var bindingRefusal: String?
         var failingHeader: Int?
-        guard let target = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime,
+        guard let target = AXPluginTrackBinding.resolvePluginTarget(track: track, mixer: mixer, runtime: runtime,
             onRefusal:{ bindingRefusal = $0 }, onRefusalHeaderIndex:{ failingHeader = $0 }) else {
             return .success(HonestContract.encodeV2StateB(
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "ax_subtree_unreadable",
@@ -317,6 +324,9 @@ extension AccessibilityChannel {
                 ]
             ))
         }
+        if let refusal = pluginReferenceBindingGuard(params: params, target: target, operation: operation, identity: [:]) {
+            return refusal
+        }
         let projectBefore = AXPluginTrackBinding.projectObservation(target, runtime: runtime)
 
         guard let slots = AXLogicProElements.audioPluginInsertSlots(in: target.strip, runtime: runtime.ax) else {
@@ -324,7 +334,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "ax_subtree_unreadable",
@@ -345,7 +355,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "insert_section_not_enumerable",
@@ -370,7 +380,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "occupied_insert_name_unreadable",
@@ -397,6 +407,15 @@ extension AccessibilityChannel {
             "mixer_strip_index": target.mixerStripIndex,
             "plugins": built.items,
         ]
+        if AXMixerStripBinding.current != nil {
+            guard AXPluginTrackBinding.isStable(target, runtime: runtime) else {
+                return .error(HonestContract.encodeV2StateC(error: .staleTargetReference,
+                    extras: ["operation": operation, "write_attempted": false]))
+            }
+            extras.removeValue(forKey: "track")
+            extras.removeValue(forKey: "track_name")
+            extras["mixer_strip_name"] = target.trackName
+        }
         if let before = projectBefore,
            let after = AXPluginTrackBinding.projectObservation(target, runtime: runtime),
            before == after {
@@ -2206,12 +2225,15 @@ extension AccessibilityChannel {
             var after: Bool?
             let end = ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs))
             repeat {
+                let last = ContinuousClock.now >= end
                 guard owned() else { return refused() }
                 after = mixerVisibility(in: window, runtime: runtime)
                 guard owned() else { return refused() }
-                if after == desired || !attempted { break }
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return refused() }
-            } while ContinuousClock.now < end
+                if after == desired || last || !attempted { break }
+                if ContinuousClock.now < end {
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return refused() }
+                }
+            } while !AXHelpers.controlLookupStopped
             let verified = after == desired
             return mixerVisibilityResult(desired, before: before, after: after, attempted: attempted,
                 verified: verified, reason: verified ? nil : "mixer_visibility_unverified")
@@ -2470,6 +2492,15 @@ extension AccessibilityChannel {
         let metadata: StockPluginParameterMetadata
         let walkTarget: SliderIncrementWalk.Target?
         let responseDisplayUnit: String
+        /// What is written: the requested value, or the slider step that shows it.
+        let written: Double
+        var shown: DisplayStep?
+    }
+
+    /// A slider step asked for by the number Logic shows for it.
+    struct DisplayStep {
+        let value: Double
+        let unit: String
     }
 
     private enum VerifiedParameterResolution {
@@ -2495,7 +2526,7 @@ extension AccessibilityChannel {
     ) async -> ChannelResult {
 
         // Step 1 — schema / params (presence, type, range, unit).
-        guard let trackRaw = params["track"], let track = Int(trackRaw), track >= 0 else {
+        guard let trackRaw = pluginPosition(params), let track = Int(trackRaw), track >= 0 else {
             return .error(invalidParamsStateC(operation, "missing or invalid 'track' (Int >= 0)"))
         }
         guard let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0 else {
@@ -2524,7 +2555,7 @@ extension AccessibilityChannel {
         let mode = params["mode"] ?? ""
 
         var preResolutionIdentity = selector.preResolutionIdentity
-        preResolutionIdentity["track_index"] = track
+        preResolutionIdentity[AXMixerStripBinding.current == nil ? "track_index" : "mixer_strip_index"] = track
 
         // Steps 2-3 — mode + project path gate (precedence: path-mismatch wins
         // over a later unsupported-param, AC23).
@@ -2546,7 +2577,7 @@ extension AccessibilityChannel {
         // `stale_target_reference` instead of a wrong-target write during the
         // state-cache latency window. Absent (explicit-index path) it is a no-op,
         // so the default/flag-off behaviour is byte-invariant.
-        if let guardResult = targetTrackNameGuard(
+        if AXMixerStripBinding.current == nil, let guardResult = targetTrackNameGuard(
             operation: operation,
             track: track,
             expectedTrackName: params["expected_track_name"],
@@ -2556,13 +2587,14 @@ extension AccessibilityChannel {
             return guardResult
         }
 
-        if case let .plugin("Raum", parameter) = selector, parameter.hasPrefix("mix@") {
-            guard unit == "%", RaumMix.raw(percent: value) != nil,
-                  params["expected_plugin_identity"] == "Raum" else {
-                return .error(invalidParamsStateC(operation, "Raum Mix requires its occupied insert reference and 50 or 80 %"))
+        if case let .plugin(plugin, parameter) = selector, let control = MeasuredControl.lookup(plugin),
+           parameter.hasPrefix(control.prefix) {
+            guard unit == control.unit, params["expected_plugin_identity"] == plugin else {
+                return .error(invalidParamsStateC(operation, "\(plugin) \(control.name) requires its occupied insert and \(control.unit)"))
             }
+            guard control.raw(value) != nil else { return control.invalidValue(operation, value) }
             return await boundHostControls(params: params, runtime: runtime, pluginWindowOpener: nil,
-                                           operation: operation, mixPercent: Int(value))
+                                           operation: operation, requestedValue: value)
         }
 
         // Steps 4-5 — selector resolution, unit/range honesty, and capability
@@ -2589,8 +2621,9 @@ extension AccessibilityChannel {
                 pluginID: target.pluginID,
                 paramKey: target.paramKey,
                 paramAlias: target.paramAlias,
-                access: .write(requested: value, walkTarget: target.walkTarget,
+                access: .write(requested: target.written, walkTarget: target.walkTarget,
                     displayUnit: target.responseDisplayUnit, budget: incrementWalkBudget),
+                shown: target.shown,
                 writeMethod: target.metadata.writeMethod ?? "",
                 runtime: runtime,
                 entryLookup: entryLookup,
@@ -2734,14 +2767,6 @@ extension AccessibilityChannel {
             ))
         }
 
-        if ControlsViewSliderParameterWriter.isSliderWrite(metadata),
-           !requested.isFinite || requested.rounded(.towardZero) != requested {
-            return .failure(invalidParamsStateC(
-                operation,
-                "Controls-view slider parameter \(pluginID).\(paramAlias) takes raw integer AXValue steps"
-            ))
-        }
-
         let declaredUnits = metadata.acceptedUnits ?? metadata.unit.map { [$0] } ?? []
         let normalizedUnit = unit?.trimmingCharacters(in: .whitespacesAndNewlines)
         if case .channelEQ = selector, normalizedUnit?.isEmpty ?? true {
@@ -2771,6 +2796,34 @@ extension AccessibilityChannel {
         let isRawRequest = rawUnit.map {
             $0.caseInsensitiveCompare(effectiveUnit) == .orderedSame
         } ?? false
+        var written = requested
+        var shown: DisplayStep?
+        if ControlsViewSliderParameterWriter.isSliderWrite(metadata) {
+            if isRawRequest {
+                // Two scales and no unit: the same number would mean two different settings.
+                if declaredUnits.count > 1, normalizedUnit?.isEmpty ?? true {
+                    return .failure(invalidParamsStateC(operation,
+                        "\(pluginID).\(paramAlias) needs a 'unit': \(declaredUnits.joined(separator: " or "))"))
+                }
+                guard requested.isFinite, requested.rounded(.towardZero) == requested else {
+                    return .failure(invalidParamsStateC(
+                        operation,
+                        "Controls-view slider parameter \(pluginID).\(paramAlias) takes raw integer AXValue steps"
+                    ))
+                }
+            } else {
+                guard let entry = OSCParameterTable.entry(plugin: pluginID, param: paramKey), entry.unit == effectiveUnit,
+                      case .numbers(let steps) = entry.scale else {
+                    return .failure(invalidParamsStateC(operation, "the steps of \(pluginID).\(paramAlias) in \(effectiveUnit) are not known"))
+                }
+                switch entry.wanted(requested) {
+                case .failure(let refusal): return .failure(invalidParamsStateC(operation, refusal.detail))
+                case .success(let step):
+                    written = (step.control * Double(steps.count - 1)).rounded()
+                    shown = .init(value: requested, unit: effectiveUnit)
+                }
+            }
+        }
         if !isIncrementWalk || isRawRequest,
            let range = metadata.valueRange,
            requested < range.min || requested > range.max {
@@ -2821,7 +2874,9 @@ extension AccessibilityChannel {
             paramAlias: paramAlias,
             metadata: metadata,
             walkTarget: walkTarget,
-            responseDisplayUnit: metadata.unit == "normalized" ? "%" : effectiveUnit
+            responseDisplayUnit: metadata.unit == "normalized" ? "%" : effectiveUnit,
+            written: written,
+            shown: shown
         ))
     }
 
@@ -2910,14 +2965,14 @@ extension AccessibilityChannel {
             buildFingerprint: String,
             contextIsCurrent: () -> Bool
         )
-        case writeRaumMix(percent: Int, contextIsCurrent: () -> Bool)
+        case writeMeasured(value: Double, contextIsCurrent: () -> Bool)
         case readEQState(contextIsCurrent: () -> Bool)
         case write(requested: Double, walkTarget: SliderIncrementWalk.Target?, displayUnit: String, budget: Int)
 
         var isRead: Bool { readContextIsCurrent != nil }
         var usesHostManifest: Bool {
             switch self {
-            case .readManifest, .writeRaumMix: return true
+            case .readManifest, .writeMeasured: return true
             default: return false
             }
         }
@@ -2926,7 +2981,7 @@ extension AccessibilityChannel {
             switch self {
             case let .read(_, context), let .readManifest(_, context), let .readEQState(context):
                 return context
-            case .write, .writeRaumMix: return nil
+            case .write, .writeMeasured: return nil
             }
         }
         var manifestBuildFingerprint: String? {
@@ -2944,12 +2999,12 @@ extension AccessibilityChannel {
             return .error(invalidParamsStateC("logic_plugins.get_host_parameter_manifest", "a manifest accepts no write inputs"))
         }
         return await boundHostControls(params: params, runtime: runtime, pluginWindowOpener: pluginWindowOpener,
-                                       operation: "logic_plugins.get_host_parameter_manifest", mixPercent: nil)
+                                       operation: "logic_plugins.get_host_parameter_manifest", requestedValue: nil)
     }
 
     private static func boundHostControls(
         params: [String: String], runtime: AXLogicProElements.Runtime, pluginWindowOpener: PluginWindowOpener?,
-        operation: String, mixPercent: Int?
+        operation: String, requestedValue: Double?
     ) async -> ChannelResult {
         let expectedPluginIdentity = params["expected_plugin_identity"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2957,8 +3012,8 @@ extension AccessibilityChannel {
             guard !identity.isEmpty else { return nil }
             return VerifiedPluginCatalog.canonicalPluginID(from: identity) ?? identity
         }
-        let expectedBuild = mixPercent == nil ? params["expected_build_fingerprint"] : RaumMix.build
-        guard let trackRaw = params["track"], let track = Int(trackRaw), track >= 0,
+        let expectedBuild = requestedValue == nil ? params["expected_build_fingerprint"] : resolvedPluginIdentity.flatMap(MeasuredControl.lookup)?.build
+        guard let trackRaw = pluginPosition(params), let track = Int(trackRaw), track >= 0,
               let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0,
               let pluginAlias = params["plugin"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !pluginAlias.isEmpty,
@@ -3030,7 +3085,7 @@ extension AccessibilityChannel {
             pluginID: pluginID,
             paramKey: "",
             paramAlias: "host_parameter_manifest",
-            access: mixPercent.map { VerifiedParameterAccess.writeRaumMix(percent: $0, contextIsCurrent: contextIsCurrent) }
+            access: requestedValue.map { VerifiedParameterAccess.writeMeasured(value: $0, contextIsCurrent: contextIsCurrent) }
                 ?? .readManifest(buildFingerprint: buildFingerprint, contextIsCurrent: contextIsCurrent),
             writeMethod: "",
             runtime: runtime,
@@ -3038,10 +3093,9 @@ extension AccessibilityChannel {
             pluginWindowOpener: pluginWindowOpener,
             pluginPopupMenuCleaner: popupCheck
         )
-        if pluginID == "Raum", !result.isSuccess { RaumMix.binding.invalidate() }
         // A failed read-context envelope always says write_attempted=false.
         // The writer owns its final context check and preserves uncertain effects.
-        if mixPercent != nil { return result }
+        if requestedValue != nil { return result }
         guard contextIsCurrent() else {
             return parameterReadContextFailure(
                 result,
@@ -3063,7 +3117,7 @@ extension AccessibilityChannel {
         let operation = "logic_plugins.get_channel_eq_state_verified"
         let pluginID = "logic.stock.effect.channel_eq"
         guard params["value"] == nil, params["mode"] == nil, params["confirmation"] == nil,
-              let trackRaw = params["track"], let track = Int(trackRaw), track >= 0,
+              let trackRaw = pluginPosition(params), let track = Int(trackRaw), track >= 0,
               let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0,
               let alias = params["plugin"], VerifiedPluginCatalog.canonicalPluginID(from: alias) == pluginID,
               let expectedPath = params["project_expected_path"], !expectedPath.isEmpty,
@@ -3120,7 +3174,7 @@ extension AccessibilityChannel {
     ) async -> ChannelResult {
         let operation = "logic_plugins.get_param_verified"
         guard params["value"] == nil, params["mode"] == nil,
-              let trackRaw = params["track"], let track = Int(trackRaw), track >= 0,
+              let trackRaw = pluginPosition(params), let track = Int(trackRaw), track >= 0,
               let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0,
               let pluginAlias = params["plugin"], let suppliedParam = params["param"], !suppliedParam.isEmpty,
               let expectedPath = params["project_expected_path"], !expectedPath.isEmpty,
@@ -3370,7 +3424,7 @@ extension AccessibilityChannel {
         target: AXPluginTrackBinding.Binding, insert: Int, slotName: String,
         slots: [AXLogicProElements.PluginInsertSlot], operation: String, identity: [String: Any],
         buildFingerprint: String, contextIsCurrent: () -> Bool, runtime: AXLogicProElements.Runtime,
-        mixPercent: Int?, parameter: String?, expectedMix: String? = nil
+        requestedValue: Double?, parameter: String?, expectedValue: String? = nil
     ) -> ChannelResult {
         func refuse(_ detail: String, error: HonestContract.FailureError = .windowIdentityUnresolved,
                     failure: AXHelpers.AXStatusError? = nil) -> ChannelResult {
@@ -3486,99 +3540,97 @@ extension AccessibilityChannel {
             }
             if let refusal = checkEditor() { return refusal }
             var extras = hostParameterManifestEnvelope(observation, operation: operation, targetIdentity: identity)
-            if pluginID == "Raum", buildFingerprint.hasPrefix("sha256:") {
-                guard buildFingerprint == RaumMix.build else {
-                    RaumMix.binding.invalidate()
-                    return refuse("the requested Raum image is not supported", error: .readbackUnavailable)
+            if let control = MeasuredControl.lookup(pluginID), buildFingerprint.hasPrefix("sha256:") {
+                guard buildFingerprint == control.build else {
+                    return refuse("the requested \(pluginID) image is not supported", error: .readbackUnavailable)
                 }
-                extras["mix_percent"] = RaumMix.percent(observation.rowObservations).map { $0 as Any } ?? NSNull()
-                func endpoints(_ sample: RaumMix.Sample) -> [AXUIElement] {
+                extras[control.valueKey] = control.observedValue(observation.rowObservations).map { $0 as Any } ?? NSNull()
+                func endpoints(_ sample: MeasuredControl.Sample) -> [AXUIElement] {
                     [target.header, target.strip, slots[insert].element, window, table, sample.slider]
                 }
                 var unread = Set(observation.rowObservations.filter {
-                    $0.observedLabel != "Mix:" && $0.controlValues.contains(nil)
+                    $0.commonLabel != control.label && $0.controlValues.contains(nil)
                 }.map(\.rowIndex))
                 extras["unread_peer_rows"] = unread.sorted()
                 extras["unread_peer_reason"] = unread.isEmpty ? NSNull() : "AXValue unavailable" as Any
-                let candidate = RaumMix.sample(observation, window: window, runtime: runtime.ax)
-                let registration = RaumMix.registration()
+                let candidate = control.sample(observation, window: window, runtime: runtime.ax)
+                let registration = control.registration()
                 extras["registered_component_version"] = registration.version.map { Int($0) as Any } ?? NSNull()
                 let resolved = candidate.map {
-                    RaumMix.host(of: window, table: table, slider: $0.slider, registration: registration)
+                    control.host(of: window, table: table, slider: $0.slider, registration: registration)
                 }
                 guard let before = candidate, case let .success(host)? = resolved else {
-                    RaumMix.binding.invalidate()
-                    var reason = registration.refusal ?? "mix_control_unconfirmed"
+                    var reason = registration.refusal(for: control) ?? "\(control.key)_control_unconfirmed"
                     if case let .failure(failure)? = resolved { reason = failure.reason }
-                    if mixPercent != nil {
-                        return refuse("Raum Mix unavailable (\(reason))", error: .readbackUnavailable)
+                    if requestedValue != nil {
+                        return refuse("\(pluginID) \(control.name) unavailable (\(reason))", error: .readbackUnavailable)
                     }
                     if let refusal = checkEditor() { return refusal }
-                    extras["mix_write_refusal"] = reason
+                    extras[control.key + "_write_refusal"] = reason
                     extras["opener_action_attempted"] = false
                     extras["plugin_view_restore_attempted"] = false
                     extras["plugin_view_restore_observed"] = true
                     return .success(HonestContract.encodeV2StateA(extras: extras))
                 }
                 guard checkEditor() == nil, pluginOperationIsCurrent(),
-                      let key = RaumMix.binding.resolve(parameter, owner: host.owner, signature: before.parameter,
+                      let key = MeasuredControl.binding.resolve(parameter, owner: host.owner, signature: before.parameter,
                                                         elements: endpoints(before)) else {
-                    return refuse("the physical Raum binding changed", error: .staleTargetReference)
+                    return refuse("the physical \(pluginID) binding changed", error: .staleTargetReference)
                 }
                 extras["build_fingerprint_source"] = host.proof.rawValue
-                extras["build_evidence"] = host.proof.evidence
-                extras["component_version"] = 66311
-                extras["mix_parameter_ref"] = key
-                if let mixPercent {
+                extras["build_evidence"] = host.proof.evidence(for: control)
+                extras["component_version"] = Int(control.componentVersion)
+                extras[control.key + "_parameter_ref"] = key
+                if let requestedValue {
                     guard let parameter, key == parameter, let separator = parameter.lastIndex(of: "/"),
                           before.permits(String(parameter[..<separator])) else {
-                        return refuse("the Raum build or Controls signature changed", error: .staleTargetReference)
+                        return refuse("the \(pluginID) build or Controls signature changed", error: .staleTargetReference)
                     }
-                    if let expectedMix, expectedMix != String(before.raw / 100) {
-                        return refuse("Mix changed since the batch snapshot", error: .readbackMismatch)
+                    if let expectedValue, Double(expectedValue) != before.value {
+                        return refuse("\(control.name) changed since the batch snapshot", error: .readbackMismatch)
                     }
                     var last = before
-                    func readMix() -> RaumMix.Sample? {
+                    func readControl() -> MeasuredControl.Sample? {
                         guard pluginOperationIsCurrent(),
                               let fresh = ControlsViewParameterEnumerator.enumerate(
                                 in: window, buildFingerprint: buildFingerprint, expectedWindowTitle: target.trackName,
                                 exactPluginName: pluginID, expectedTable: table, runtime: runtime.ax
                               ) else { return nil }
-                        guard let sample = RaumMix.sample(fresh, window: window, runtime: runtime.ax),
-                              (try? RaumMix.host(of: window, table: table, slider: sample.slider,
-                                                 registration: RaumMix.registration()).get()) == host,
-                              RaumMix.binding.resolve(parameter, owner: host.owner, signature: sample.parameter,
+                        guard let sample = control.sample(fresh, window: window, runtime: runtime.ax),
+                              (try? control.host(of: window, table: table, slider: sample.slider,
+                                                 registration: control.registration()).get()) == host,
+                              MeasuredControl.binding.resolve(parameter, owner: host.owner, signature: sample.parameter,
                                                       elements: endpoints(sample)) == parameter,
                               sample.agreesWithPeers(of: last) else { return nil }
                         last = sample
                         unread.formUnion(sample.unreadPeerRows)
                         return sample
                     }
-                    let outcome = RaumMix.apply(before, percent: mixPercent, current: {
+                    let outcome = control.apply(before, value: requestedValue, current: {
                         pluginOperationIsCurrent() && checkEditor() == nil && pluginOperationIsCurrent()
                     }, set: { slider, raw in
-                        guard let live = readMix(), live.parameter == before.parameter, live.raw == before.raw,
+                        guard let live = readControl(), live.parameter == before.parameter, live.raw == before.raw,
                               CFEqual(live.slider, slider), checkEditor() == nil,
                               AXHelpers.getAttribute(slider, "AXValue", runtime: runtime.ax) as Double? == Double(before.raw),
                               pluginOperationIsCurrent() else { return nil }
                         return AXHelpers.setAttribute(slider, "AXValue", NSNumber(value: raw), runtime: runtime.ax)
-                    }, read: readMix)
+                    }, read: readControl)
                     switch outcome {
-                    case .refused: return refuse("Raum Mix binding ended before verification")
+                    case .refused: return refuse("\(pluginID) \(control.name) binding ended before verification")
                     case .unknown:
-                        RaumMix.binding.invalidate()
+                        MeasuredControl.binding.invalidate(parameter)
                         return .error(HonestContract.encodeV2StateC(error: .readbackLostAfterWrite, extras: [
                             "operation": operation, "target_identity": identity, "param": parameter,
                             "write_attempted": true, "parameter_left_changed": NSNull(), "safe_to_retry": false,
-                            "before": before.raw / 100, "unit": "%", "restore_attempted": false,
+                            "before": before.value, "unit": control.unit, "restore_attempted": false,
                         ]))
                     case let .verified(attempted):
                         return .success(HonestContract.encodeV2StateA(extras: [
-                            "operation": operation, "target_identity": identity, "param": parameter, "unit": "%",
-                            "build_fingerprint": buildFingerprint, "before": before.raw / 100,
-                            "build_evidence": host.proof.evidence,
+                            "operation": operation, "target_identity": identity, "param": parameter, "unit": control.unit,
+                            "build_fingerprint": buildFingerprint, "before": before.value,
+                            "build_evidence": host.proof.evidence(for: control),
                             "build_fingerprint_source": host.proof.rawValue,
-                            "requested": mixPercent, "observed": mixPercent, "write_attempted": attempted,
+                            "requested": requestedValue, "observed": requestedValue, "write_attempted": attempted,
                             "unread_peer_rows": unread.sorted(),
                             "unread_peer_reason": unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                             "write_source": "ax_controls_view_raw_slider", "verify_source": "ax_controls_view_numeric_display",
@@ -3606,6 +3658,7 @@ extension AccessibilityChannel {
         paramKey: String,
         paramAlias: String,
         access: VerifiedParameterAccess,
+        shown: DisplayStep? = nil,
         writeMethod: String,
         readsControlsCheckbox: Bool = false,
         controlsReadKind: ControlsViewParameterReader.Kind? = nil,
@@ -3695,14 +3748,15 @@ extension AccessibilityChannel {
 
         // Acquire identity before selection can yield to a changed Arrange order. A reference's
         // name must authorize this independently read binding, not a later replacement target.
-        let mixerLookup = AXLogicProElements.mixerAreaLookup(runtime: runtime)
+        let mixerLookup = AXMixerStripBinding.current.map { AXLogicProElements.MixerAreaLookup.found($0.mixer) }
+            ?? AXLogicProElements.mixerAreaLookup(runtime: runtime)
         guard let mixer = mixerLookup.mixer else {
             return .error(incompleteInventoryStateC(
                 operation, requestedIdentity,
                 mixerLookup.childrenUnread ? "the mixer's children did not read" : "mixer area was not locatable"
             ))
         }
-        guard let target = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime) else {
+        guard let target = AXPluginTrackBinding.resolvePluginTarget(track: track, mixer: mixer, runtime: runtime) else {
             return .error(incompleteInventoryStateC(operation, requestedIdentity,
                 pluginTrackBindingFailureDetail(mixer: mixer, runtime: runtime)))
         }
@@ -3721,13 +3775,13 @@ extension AccessibilityChannel {
         // may move during selection, so never use the ordinal to reacquire it.
         let identity = requestedIdentity.merging([
             "acquired_mixer_strip_index": target.mixerStripIndex,
-            "strip_binding_source": "ax_unique_track_and_strip_name",
+            "strip_binding_source": AXMixerStripBinding.current == nil ? "ax_unique_track_and_strip_name" : "ax_physical_mixer_strip",
         ]) { _, observed in observed }
 
         // Step 6 — track verified select. Drive the AX-native selection ladder,
         // then confirm the target header reads back as selected (a write that the
         // AX API accepted vacuously must not be trusted — v3.0.9 lesson).
-        if !access.isRead && !access.usesHostManifest {
+        if AXMixerStripBinding.current == nil && !access.isRead && !access.usesHostManifest {
         guard AXLogicProElements.selectTrackViaAX(at: track, runtime: runtime, heldHeader: target.header,
                 permittingWrite: pluginOperationIsCurrent) else {
             return .error(trackSelectionFailedStateC(operation, identity, "AX track selection write failed for track \(track)"))
@@ -3824,22 +3878,22 @@ extension AccessibilityChannel {
             ))
         }
 
-        if case let .writeRaumMix(percent, context) = access {
-            guard matchesTargetBoundObservedPluginName, pluginID == "Raum" else {
-                return .error(invalidParamsStateC(operation, "Raum requires a unique occupied vendor insert"))
+        if case let .writeMeasured(value, context) = access {
+            guard matchesTargetBoundObservedPluginName, let control = MeasuredControl.lookup(pluginID) else {
+                return .error(invalidParamsStateC(operation, "This control requires a unique occupied vendor insert"))
             }
             return passiveHostManifest(
                 target: target, insert: insert, slotName: pluginID, slots: slots, operation: operation,
-                identity: identity, buildFingerprint: RaumMix.build, contextIsCurrent: context,
-                runtime: runtime, mixPercent: percent, parameter: referenceParams["param"],
-                expectedMix: referenceParams["expected_mix_percent"])
+                identity: identity, buildFingerprint: control.build, contextIsCurrent: context,
+                runtime: runtime, requestedValue: value, parameter: referenceParams["param"],
+                expectedValue: referenceParams["expected_control_value"])
         }
         if matchesTargetBoundObservedPluginName,
            case let .readManifest(buildFingerprint, contextIsCurrent) = access {
             return passiveHostManifest(
                 target: target, insert: insert, slotName: pluginID, slots: slots, operation: operation,
                 identity: identity, buildFingerprint: buildFingerprint,
-                contextIsCurrent: contextIsCurrent, runtime: runtime, mixPercent: nil, parameter: nil
+                contextIsCurrent: contextIsCurrent, runtime: runtime, requestedValue: nil, parameter: nil
             )
         }
 
@@ -3901,7 +3955,9 @@ extension AccessibilityChannel {
         }
         func acquisitionAllowed() -> Bool {
             guard pluginOperationIsCurrent() else { return false }
-            guard let contextIsCurrent = access.readContextIsCurrent else { return true }
+            guard let contextIsCurrent = access.readContextIsCurrent else {
+                return AXMixerStripBinding.current == nil || retainedTargetIsCurrent()
+            }
             guard !readContextEnded else { return false }
             guard contextIsCurrent() else {
                 endReadContext(.acquisitionProject)
@@ -4961,6 +5017,7 @@ extension AccessibilityChannel {
                     identity: identity,
                     paramAlias: paramAlias,
                     requested: requested,
+                    shown: shown,
                     rowLabel: controlsViewRowLabel,
                     window: window,
                     runtime: runtime.ax,
@@ -5224,6 +5281,9 @@ extension AccessibilityChannel {
         // check. Conclude it with one native read of both properties of
         // this receiver. Separate final reads would reopen the same gap.
         // A slider found by its row has no description; sliderTargetIsCurrent() has just found it by that row again.
+        #if DEBUG
+        LanguageTrace.compared("plug-in slider: description with a name of the catalog")
+        #endif
         let byRow = AXLogicProElements.findsSlidersByRow && requiredView == .controls
         func heldSliderValue() -> Double? {
             guard pluginOperationIsCurrent(),
@@ -5665,12 +5725,14 @@ extension AccessibilityChannel {
     /// then require the independently re-read display slider to equal the
     /// request. State A only on that match. A write that is not confirmed is
     /// State B with the observed value and display, and never a guessed inverse;
-    /// when nothing was written, a failed check is State C.
+    /// when nothing was written, a failed check is State C. A step that landed but
+    /// shows another number than the caller asked for is put back: State C.
     private static func performControlsViewSliderWrite(
         operation: String,
         identity: [String: Any],
         paramAlias: String,
         requested: Double,
+        shown: DisplayStep?,
         rowLabel: String,
         window: AXUIElement,
         runtime: AXHelpers.Runtime,
@@ -5687,6 +5749,10 @@ extension AccessibilityChannel {
             "requested_normalized": requested,
             "raw_unit": "raw_ax_value",
         ]
+        if let shown {
+            base["requested_value"] = shown.value
+            base["requested_unit"] = shown.unit
+        }
         func refusal(_ error: HonestContract.FailureError, attempted: String, observed: String) -> ChannelResult {
             var extras = base
             extras["what_was_attempted"] = attempted
@@ -5734,6 +5800,41 @@ extension AccessibilityChannel {
             base["write_source"] = "ax_controls_view_slider_bare"
             base["verify_source"] = "ax_controls_view_slider_display"
             base["write_attempted"] = wrote
+            // The step landed; Logic must also show the number that was asked for.
+            if let shown, OSCDisplayValue.number(display).map({ abs($0 - shown.value) < 1e-6 }) != true {
+                let reading = "the slider is at step \(observed) and Logic shows \(display), not \(shown.value) \(shown.unit)"
+                guard wrote else {
+                    return refusal(.readbackMismatch, attempted: unwrittenCheck, observed: "\(reading); nothing was written")
+                }
+                // Both sliders stood at the written step, so the inverse is known. It is written only while
+                // the slider still stands there: a value somebody moved since is not ours to put back.
+                let back = ControlsViewSliderParameterWriter.writeAndVerify(
+                    label: rowLabel, in: window, requested: before, runtime: runtime,
+                    allowingWrite: { value, beforeWrite in
+                        (!beforeWrite || value == observed) && checkingControl(value, false)
+                    })
+                base["rollback_to"] = before
+                base["what_was_attempted"] = "set the slider step that shows the requested value then re-read Logic's text"
+                base["safe_to_retry"] = false
+                switch back {
+                case let .verified(_, restored, restoredDisplay, _):
+                    base["rollback_attempted"] = true
+                    base["rollback_succeeded"] = true
+                    base["rolled_back"] = true
+                    base["rollback_observed"] = restored
+                    base["rollback_display"] = restoredDisplay
+                    base["parameter_left_changed"] = false
+                    base["what_was_observed"] = "\(reading); the value before the write is back"
+                    return .error(stateCWithPluginViewRestoration(.readbackMismatch, base))
+                case .mismatch, .readbackLost: base["rollback_attempted"] = true
+                default: base["rollback_attempted"] = false
+                }
+                base["rollback_succeeded"] = false
+                base["rolled_back"] = false
+                base["parameter_left_changed"] = NSNull()
+                base["what_was_observed"] = "\(reading); the value before the write was not put back"
+                return .success(uncertainEnvelope(.readbackMismatch, base))
+            }
             return .success(verifiedWriteEnvelope(base))
         case let .mismatch(before, observed, display, agreed, wrote):
             base["before_normalized"] = before
@@ -6687,7 +6788,7 @@ extension AccessibilityChannel {
         static func covers(_ operation: String) -> Bool {
             (operation.hasPrefix("mixer.") && operation.hasSuffix("_verified"))
                 || (operation.hasPrefix("plugin.") && operation != "plugin.get_inventory")
-                || ["edit.quantize", "chord.write", "region.create", "nav.delete_marker",
+                || ["edit.quantize", "edit.region_tempo", "chord.write", "region.create", "nav.delete_marker",
                     "edit.normalize", "edit.bounce_in_place", "track.duplicate", "track.delete",
                     "track.stack", "track.sort_verified", "midi.import_file",
                     "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
@@ -6750,7 +6851,7 @@ extension AccessibilityChannel {
             }
             guard let initial = count(), initial > 0 else { return result }
             let payload = decodedJSONObject(result.message)
-            let quantize = payload?["operation"] as? String == "edit.quantize"
+            let quantize = ["edit.quantize", "edit.region_tempo"].contains(payload?["operation"] as? String ?? "")
             let number = payload?["quantize_popup_window"] as? Int
             // Quantize already attempted AXCancel on its retained menu. A later
             // user popup must never inherit the earlier empty-window baseline.
@@ -6772,6 +6873,7 @@ extension AccessibilityChannel {
             }
             let remaining = count()
             var fields: [String: Any] = decodedJSONObject(result.message) ?? ["detail": result.message]
+            if fields["operation"] as? String == "edit.region_tempo" { fields["popup_closed"] = remaining == 0 }
             fields["popup_cleanup_action"] = action
             fields["popup_menu_initial_window_count"] = initial
             fields["popup_menu_state"] = remaining == 0 ? "dismissed" : remaining == nil ? "window_count_unavailable" : "could_not_be_dismissed"
@@ -9010,7 +9112,7 @@ extension AccessibilityChannel {
 
     private static func resolvedIdentity(track: Int, insert: Int, pluginID: String) -> [String: Any] {
         [
-            "track_index": track,
+            AXMixerStripBinding.current == nil ? "track_index" : "mixer_strip_index": track,
             "insert": insert,
             "plugin_id": pluginID,
         ]

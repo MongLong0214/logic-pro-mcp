@@ -3,6 +3,11 @@ import Testing
 
 @Suite("Operation registry", .serialized)
 struct OperationRegistryTests {
+    @Test func organizeCanInspect() throws {
+        let spec = try #require(OperationRegistry.spec(tool: "logic_project", command: "organize_plan"))
+        #expect(spec.allowedParams.contains("capture_current"))
+    }
+
     private static let commands: [(OperationID, String)] = [
         (.transportPlay, "play"),
         (.transportStop, "stop"),
@@ -554,6 +559,7 @@ struct OperationRegistryTests {
         ("logic_audio", "audio.recommend_compressor", "recommend_compressor", .readOnly, .short, .none),
         ("logic_audio", "audio.compare_spectra", "compare_spectra", .readOnly, .short, .none),
         ("logic_system", "system.health", "health", .readOnly, .short, .none),
+        ("logic_system", "system.doctor", "doctor", .readOnly, .medium, .none),
         ("logic_system", "system.permissions", "permissions", .readOnly, .short, .none),
         ("logic_system", "system.refresh_cache", "refresh_cache", .readOnly, .short, .none),
         ("logic_system", "system.list_recent_traces", "list_recent_traces", .readOnly, .short, .none),
@@ -620,7 +626,8 @@ struct OperationRegistryTests {
             #expect(spec.mutability == entry.mutability)
             #expect(spec.confirmation == (id == .systemClearTraces || id == .pluginsApplyParametersVerified ? .l2 : .none))
             #expect(spec.target == (
-                id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
+                id == .pluginsGetInventory
+                    || id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
                     || id == .pluginsGetChannelEQStateVerified || id == .pluginsPlanParameterChanges
                     || id == .pluginsSetParamVerified || id == .pluginsGetParametersVerified
                     || id == .pluginsApplyParametersVerified || id == .pluginsUndoParametersVerified
@@ -709,6 +716,7 @@ struct OperationRegistryTests {
         ("edit.select_all", "select_all", .defaultInstall, .none),
         ("edit.split", "split", .defaultInstall, .none),
         ("edit.join", "join", .defaultInstall, .none),
+        ("edit.region_tempo", "region_tempo", .defaultInstall, .readbackRequired),
         ("edit.quantize", "quantize", .defaultInstall, .none),
         ("edit.bounce_in_place", "bounce_in_place", .defaultInstall, .none),
         ("edit.normalize", "normalize", .defaultInstall, .none),
@@ -816,6 +824,7 @@ struct OperationRegistryTests {
         ("project.inspect_session", "inspect_session", .readOnly, .medium, .none),
         ("project.cleanup_apply", "cleanup_apply", .mutating, .medium, .readbackRequired),
         ("project.offline_read", "offline_read", .readOnly, .short, .none),
+        ("project.tempo_mode", "tempo_mode", .mutating, .long, .readbackRequired),
         ("project.set_tempo_event", "set_tempo_event", .mutating, .long, .readbackRequired),
         ("project.offline_edit", "offline_edit", .mutating, .long, .readbackRequired),
     ]
@@ -828,6 +837,7 @@ struct OperationRegistryTests {
         ("logic_project", "save", .l1),
         ("logic_project", "launch", .l1),
         ("logic_project", "cleanup_apply", .l1),
+        ("logic_project", "tempo_mode", .l1),
         ("logic_project", "set_tempo_event", .l1),
         ("logic_project", "offline_edit", .l1),
         ("logic_project", "apply_session_repair", .l1),
@@ -897,6 +907,7 @@ struct OperationRegistryTests {
             .map(\.command))
         #expect(expected == Set([
             "new", "open", "save", "save_as", "close", "bounce", "launch", "quit",
+            "tempo_mode",
             "set_tempo_event",
             "export_run", "export_resume", "cleanup_apply", "apply_session_repair", "offline_edit",
         ]))
@@ -911,7 +922,8 @@ struct OperationRegistryTests {
     func projectDeadlineParity() {
         #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
         #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 7)
-        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 7)
+        #expect(Self.projectCommands.contains { $0.command == "tempo_mode" && $0.deadline == .long })
+        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 8)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
 
         for entry in Self.projectCommands {
@@ -1002,16 +1014,16 @@ struct OperationRegistryTests {
         #expect(text.contains("target_ref"))
         #expect(text.contains("param"))
         #expect(text.contains(
-            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
-                + "none grants a write method."
+            "Compressor mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
+                + "none grants a write method. set_param_verified writes Compressor ratio (unit ':1', 1 to 30), attack ('ms', 0 to 200), release ('ms', 5 to 5000), makeup ('dB', -20 to 50) and knee ('none', 0 to 1) as a number Logic shows, or with raw_ax_value."
         ))
         #expect(text.contains(
             "Compressor circuit_type, auto_gain, and distortion are read-only current strings; they do not open the popups or claim complete choice lists."
         ))
         let pluginDescription = PluginsDispatcher.tool.description ?? ""
         #expect(pluginDescription.contains(
-            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
-                + "none grants a write method."
+            "Compressor mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
+                + "none grants a write method. set_param_verified writes Compressor ratio (unit ':1', 1 to 30), attack ('ms', 0 to 200), release ('ms', 5 to 5000), makeup ('dB', -20 to 50) and knee ('none', 0 to 1) as a number Logic shows, or with raw_ax_value."
         ))
         #expect(pluginDescription.contains(
             "Compressor circuit_type, auto_gain, and distortion are read-only current strings; they neither open the popups nor grant write methods or complete choice lists."

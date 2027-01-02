@@ -1010,16 +1010,28 @@ extension AccessibilityChannel {
         }
     }
 
+    // A Send redraw can interrupt either checkbox read. Repeat the whole
+    // observation in the held window once, never a positive Play or Record.
+    static func routingTransportStopped(playing: Bool?, recording: Bool?,
+                                        retryIn window: AXUIElement?, runtime: AXLogicProElements.Runtime) -> Bool? {
+        if let playing, let recording { return !playing && !recording }
+        guard let window else { return nil }
+        if playing == true || recording == true { return false }
+        guard let activity = try? AXLogicProElements.observedTransportActivity(in: window, runtime: runtime,
+            checking: { try SessionPopulationObservation.requireOwnedAcquisition() }) else { return nil }
+        return !activity.isPlaying && !activity.isRecording
+    }
+
     /// Shares the exact owned reader; wire receipt decoding never supplies graph identity.
     static func getOutputObservation(runtime: AXLogicProElements.Runtime, sendOrdinal: Int? = nil,
                                      timing: OutputAssignmentTiming? = nil,
-                                     observingSendMode: Bool = false,
+                                     afterSendChange: Bool = false, observingSendMode: Bool = false,
                                      requiringSendMode: Bool = true,
                                      requiringOriginalSendControl: AXLogicProElements.AssignedSendMenuControl? = nil,
                                      readingOriginalScope: HeldSelectionAssociation? = nil,
                                      observingPopupFocus: @escaping @Sendable ((@Sendable () -> Bool)?) -> Void = { _ in }) async -> CheckedOutputReading {
         await getCheckedRoutingDestination(params: [:], sendOrdinal: sendOrdinal, runtime: runtime, timing: timing,
-            observingPopupFocus: observingPopupFocus, observingSendMode: observingSendMode,
+            observingPopupFocus: observingPopupFocus, afterSendChange: afterSendChange, observingSendMode: observingSendMode,
             requiringSendMode: requiringSendMode, requiringOriginalSendControl: requiringOriginalSendControl,
             readingOriginalScope: readingOriginalScope)
     }
@@ -1031,7 +1043,7 @@ extension AccessibilityChannel {
         restoringMixerGeometry: HeldSelectionAssociation.MixerViewportGeometry? = nil,
         observingPopupFocus: @escaping @Sendable ((@Sendable () -> Bool)?) -> Void = { _ in },
         observingRenewedFocus: @escaping @Sendable (HeldSelectionAssociation) -> Void = { _ in },
-        sendReplacement: SendReplacement? = nil, observingSendMode: Bool = false,
+        sendReplacement: SendReplacement? = nil, afterSendChange: Bool = false, observingSendMode: Bool = false,
         requiringSendMode: Bool = true,
         requiringOriginalSendControl: AXLogicProElements.AssignedSendMenuControl? = nil,
         requiringOriginalInputControl: AXMixerInputSlotBinding? = nil,
@@ -1242,11 +1254,14 @@ extension AccessibilityChannel {
         guard !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked else {
             return refuse(.readbackUnavailable, "Cannot acquire an output menu: the modal guard found a blocking or unreadable dialog state.")
         }
-        guard let playing = AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime),
-              let recording = AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime) else {
+        let playing = AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime)
+        let recording = playing == nil && !afterSendChange ? nil
+            : AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime)
+        guard let stopped = routingTransportStopped(playing: playing, recording: recording,
+            retryIn: afterSendChange ? physical.window : nil, runtime: runtime) else {
             return refuse(.transportStateUnknown, "Play and Record must read before menu acquisition.")
         }
-        guard !playing, !recording else { return refuse(.unsupportedState, "Output-menu acquisition requires stopped transport.") }
+        guard stopped else { return refuse(.unsupportedState, "Output-menu acquisition requires stopped transport.") }
         let routingTransport = HeldRoutingReadTransport.capture(window: physical.window, runtime: runtime)
         @Sendable func transportStillStopped() -> Bool {
             if let routingTransport { return routingTransport.stillStopped(runtime: runtime) }
@@ -1520,6 +1535,34 @@ extension AccessibilityChannel {
                 return refuse(.unsupportedState, "Send compensation requires a single occupied Send.")
             }
         }
+        // The writer reads the target itself. Only indistinguishable neighbours need extra menus (LB-239).
+        var equalOrdinals: [Int] = []
+        if let mode = sendReplacement?.modeChange, mode.expected != mode.desired,
+           let initialRows, let sendOrdinal, initialRows.slots.indices.contains(sendOrdinal) {
+            let target = initialRows.slots[sendOrdinal]
+            equalOrdinals = initialRows.slots.filter {
+                $0.ordinal != sendOrdinal && $0.destinationDisplay == target.destinationDisplay
+                    && $0.bypassed == target.bypassed && $0.levelRaw == target.levelRaw
+            }.map(\.ordinal)
+        }
+        func peerModes(_ owner: AXMixerStripBinding.Binding, scope: HeldSelectionAssociation?)
+            async -> [(OutputAssignment, SendModeState)]? {
+            guard let initialRows else { return nil }
+            var modes: [(OutputAssignment, SendModeState)] = []
+            for ordinal in equalOrdinals {
+                guard let rows = SendRows(owner.strip, runtime: runtime.ax), rows.slots == initialRows.slots,
+                      let control = rows.target(ordinal) else { return nil }
+                let read = await AXMixerStripBinding.$current.withValue(owner) {
+                    await getOutputObservation(runtime: runtime, sendOrdinal: ordinal, timing: timing,
+                        observingSendMode: true, requiringOriginalSendControl: control, readingOriginalScope: scope)
+                }
+                guard read.sendControl.map(control.matches) == true, let destination = read.assignment,
+                      let mode = read.sendMode else { return nil }
+                modes.append((destination, mode))
+            }
+            return modes
+        }
+        let peersBefore = equalOrdinals.isEmpty ? nil : await peerModes(physical, scope: readingOriginalScope)
         let formats = sendReplacement.flatMap { _ in
             RouteFormats(physical.strip, receivers: auxEvidence.receivers ?? [], runtime: runtime.ax)
         }
@@ -1610,7 +1653,6 @@ extension AccessibilityChannel {
         #endif
         if case .success = press { extras["popup_press_succeeded"] = true }
         else { extras["popup_press_succeeded"] = false }
-        let deadline = Date().addingTimeInterval(Double(timing.popupOpenTimeoutMs) / 1_000)
         defer { observingPopupFocus(nil) }
         if inputBusOnly, sendReplacement == nil, let app, let passiveMixerFocus,
            let popup = NativeOutputReadPopup.read(physical: physical, app: app, pid: pid, runtime: runtime),
@@ -1947,8 +1989,8 @@ extension AccessibilityChannel {
                   popups.count == 1, popups[0] == held.window,
                   let frame = held.window.bounds, !frame.isNull, !frame.isInfinite,
                   frame.width > 0, frame.height > 0,
-                  AXHelpers.getPosition(held.root, runtime: runtime.ax) == frame.origin,
-                  AXHelpers.getSize(held.root, runtime: runtime.ax) == frame.size,
+                  LogicOnScreenWindows.window(frame, holdsMenuAt: AXHelpers.getPosition(held.root, runtime: runtime.ax),
+                                              size: AXHelpers.getSize(held.root, runtime: runtime.ax)),
                   exactTopLevelWindowScope(),
                   let finalMenus = Self.checkedTopLevelOutputPopupMenus(in: app, runtime: runtime.ax),
                   finalMenus.count == 1, CFEqual(finalMenus[0], held.root),
@@ -1966,8 +2008,8 @@ extension AccessibilityChannel {
             guard let popups = Self.checkedLogicOutputPopupWindows(windows, logicPID: pid),
                   popups.count == 1, let frame = popups[0].bounds,
                   !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0,
-                  AXHelpers.getPosition(root, runtime: runtime.ax) == frame.origin,
-                  AXHelpers.getSize(root, runtime: runtime.ax) == frame.size else { return nil }
+                  LogicOnScreenWindows.window(frame, holdsMenuAt: AXHelpers.getPosition(root, runtime: runtime.ax),
+                                              size: AXHelpers.getSize(root, runtime: runtime.ax)) else { return nil }
             let held = HeldOrdinaryOutputPopup(root: root, window: popups[0])
             guard capturedTopLevelPopupState(held).map({
                 $0.count == 1 && CFEqual($0[0], root)
@@ -1978,7 +2020,9 @@ extension AccessibilityChannel {
         var acquiredTopLevelPopup: HeldOrdinaryOutputPopup?
         var acquiredMixerChildPopup: HeldMixerChildOutputPopup?
         var pendingMixerChildRoot: AXUIElement?
+        let deadline = ContinuousClock.now + .milliseconds(timing.popupOpenTimeoutMs)
         repeat {
+            let last = ContinuousClock.now >= deadline
             opened = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)
             if let pendingMixerChildRoot {
                 mixerChildAcquisitionDiagnostic.pendingRecheckRead = opened != nil
@@ -2010,17 +2054,19 @@ extension AccessibilityChannel {
                     break
                 }
                 if acquisition.waitingForCG {
-                    guard !Task.isCancelled, Date() < deadline else { break }
+                    guard !last, !AXHelpers.controlLookupStopped else { break }
                     pendingMixerChildRoot = root
-                    if timing.pollIntervalMs > 0 {
+                    if timing.pollIntervalMs > 0, ContinuousClock.now < deadline {
                         try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
                     }
                     continue
                 }
             }
-            if opened == nil || !(opened?.isEmpty ?? true) || Task.isCancelled || Date() >= deadline || !sourceOwned() { break }
-            if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-        } while !Task.isCancelled && Date() < deadline
+            if opened == nil || !(opened?.isEmpty ?? true) || last || AXHelpers.controlLookupStopped || !sourceOwned() { break }
+            if timing.pollIntervalMs > 0, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
+            }
+        } while !AXHelpers.controlLookupStopped
         if mixerChildAcquisitionDiagnostic.checkpoint != "not_attempted" {
             extras["output_popup_acquisition"] = mixerChildAcquisitionDiagnostic.snapshot()
         }
@@ -2744,9 +2790,9 @@ extension AccessibilityChannel {
                         && checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)?.isEmpty == true
                         && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true
                     if closed { break }
-                    let deadline = closeDeadline ?? Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
+                    let deadline = closeDeadline ?? timing.closeNow().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
                     closeDeadline = deadline
-                    if Date() >= deadline { break }
+                    if timing.closeNow() >= deadline { break }
                     if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
                 }
                 extras["popup_menu_state"] = closed ? "closed" : "not_restored"
@@ -3053,6 +3099,7 @@ extension AccessibilityChannel {
                 // may use its actual checked receiver headers as discovery hints.
                 // Complete census, viewport inverse and final source custody
                 // still decide whether that return can be published.
+                var renewalStep: String?
                 let renewal = await renewSourceThroughOriginalHeader(originalPair, original: physical,
                     runtime: runtime, selectedHeaderRequired: false,
                     sourceDisposition: originalCount == 0 ? .retiredOriginal : .survivingOriginal,
@@ -3060,7 +3107,8 @@ extension AccessibilityChannel {
                     addedStrips: auxExpected ? 1 : 0,
                     observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders ?? [],
                     recoveringRetiredFocusFrom: originalCount == 0 && !auxExpected
-                        ? sendBefore?.focus?.stillFocused(runtime: runtime) : nil)
+                        ? sendBefore?.focus?.stillFocused(runtime: runtime) : nil,
+                    sendEntryRefused: { renewalStep = $0 })
                 var uiEffects = Self.uiEffects(of: renewal.effects, mixerBefore: sendMixerGeometry)
                 if auxExpected, renewal.effects.restoration == "restored" {
                     uiEffects["restoration"] = "not_restored"
@@ -3068,7 +3116,8 @@ extension AccessibilityChannel {
                 }
                 extras["ui_effects"] = uiEffects
                 guard let source = renewal.source, source.permits(runtime: runtime) else {
-                    return uncertain("The retired source did not renew through its exact original header with a verified inverse.")
+                    return uncertain("The retired source did not renew through its exact original header with a verified inverse.",
+                        checkpoint: renewalStep ?? (renewal.source == nil ? "association_inverse" : "source_custody"))
                 }
                 let renewedOwner = source.pair.strip
                 var verifiedPopulation: [AXUIElement]?
@@ -3102,13 +3151,6 @@ extension AccessibilityChannel {
                     return uncertain("Renewal did not retain the exact surviving source and Send controls.",
                         checkpoint: "surviving_control")
                 }
-                // Unchanged layout fixes the occupied rank. A new destination is proved by the whole ordered list: its
-                // place shows it, every other place is as before, also beside an equal Send (#2046). A row does not
-                // show the mode, so a changed mode needs a target that differs from its peers.
-                if multipleSends, request.modeChange != nil, !SendRows.distinguishable(protectedSends, ordinal: sendOrdinal)
-                    || !SendRows.distinguishable(renewed.slots, ordinal: sendOrdinal) {
-                    return uncertain("The Send cannot be distinguished from another row after redraw.", checkpoint: "ambiguous_send")
-                }
                 guard normalized(renewed.slots) == normalized(originalTarget.slots) else {
                     return uncertain("Renewal's complete slot/protected-state projection did not match its original.",
                         checkpoint: "protected_footprint")
@@ -3125,7 +3167,7 @@ extension AccessibilityChannel {
                 // its census ordinal is only the already proved footprint coordinate.
                 let after = await AXMixerStripBinding.$current.withValue(renewedOwner) {
                     await getOutputObservation(runtime: runtime, sendOrdinal: renewed.control.ordinal, timing: timing,
-                        observingSendMode: request.modeChange != nil,
+                        afterSendChange: true, observingSendMode: request.modeChange != nil,
                         requiringOriginalSendControl: multipleSends ? renewed.control : nil,
                         readingOriginalScope: source.observation)
                 }
@@ -3142,6 +3184,14 @@ extension AccessibilityChannel {
                     extras["send_checks_before"] = sendChecks
                     extras["send_checks_after"] = after.sendNonRoutingChecks as Any? ?? NSNull()
                     return uncertain("Protected Send menu checks changed or became unreadable.", checkpoint: "deciding_menu")
+                }
+                if !equalOrdinals.isEmpty {
+                    guard let peersBefore, let peersAfter = await peerModes(renewedOwner, scope: source.observation),
+                          peersBefore.elementsEqual(peersAfter, by: { $0 == $1 }),
+                          peersBefore.allSatisfy({ $0.0 == request.destination }) else {
+                        return uncertain("An equal Send changed or its own mode could not be checked.",
+                                         checkpoint: "ambiguous_send")
+                    }
                 }
                 guard let final = occupiedTarget(renewedOwner.strip) else {
                     return uncertain("The final occupied Send was not unique and readable.",
@@ -3240,7 +3290,7 @@ extension AccessibilityChannel {
                     checkpoint: "created_aux_absent")
             }
             let after = await getOutputObservation(runtime: runtime, sendOrdinal: sendOrdinal, timing: timing,
-                observingSendMode: request.modeChange != nil, readingOriginalScope: readingOriginalScope)
+                afterSendChange: true, observingSendMode: request.modeChange != nil, readingOriginalScope: readingOriginalScope)
             if let data = after.result.message.data(using: .utf8), let receipt = try? JSONSerialization.jsonObject(with: data) {
                 extras["after_acquisition"] = receipt
             }
@@ -3317,9 +3367,9 @@ extension AccessibilityChannel {
                     }
                     break
                 }
-                let deadline = closeDeadline ?? Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
+                let deadline = closeDeadline ?? timing.closeNow().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
                 closeDeadline = deadline
-                if Date() >= deadline { break }
+                if timing.closeNow() >= deadline { break }
                 if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
             }
         }
@@ -3437,6 +3487,9 @@ extension AccessibilityChannel {
                     // Hand off only the newly proved passive focus witness before
                     // guarded Help reads. This is not assignment/publication authority.
                     observingRenewedFocus(source.observation)
+                    #if DEBUG
+                    LanguageTrace.compared("input slot: description with description")
+                    #endif
                     if let control = routingControlAfterMenu(ownerCurrent: {
                         source.permits(runtime: runtime)
                     }, resolve: {
@@ -3894,9 +3947,10 @@ extension AccessibilityChannel {
         }
     }
 
-    /// Measured native No Output wrapper. A hit-test only obtains an object;
-    /// the original Mixer/window path, reciprocal root and matching CG frame
-    /// must independently agree. No coordinates are used to perform an action.
+    /// Measured native No Output wrapper. A hit-test at the window's centre, which is the menu's centre, only
+    /// obtains an object; the original Mixer/window path, reciprocal root and the CG window that holds the menu
+    /// (`LogicOnScreenWindows.window(_:holdsMenuAt:size:)`) must independently agree. No coordinates are used to
+    /// perform an action.
     struct NativeOutputReadPopup: @unchecked Sendable {
         let root: AXUIElement
         let wrapper: AXUIElement
@@ -3906,13 +3960,17 @@ extension AccessibilityChannel {
             CFEqual(root, other.root) && CFEqual(wrapper, other.wrapper) && window == other.window
         }
 
+        /// `behind` also reads the menu while another app is in front. It is for a caller that opened the one popup
+        /// itself and uses the menu through Accessibility alone, without a key.
         static func read(physical: AXMixerStripBinding.Binding, app: AXUIElement, pid: pid_t,
-                         runtime: AXLogicProElements.Runtime) -> Self? {
+                         runtime: AXLogicProElements.Runtime, behind: Bool = false) -> Self? {
             // The focused-application AX read needs the current CG census first
             // (ProcessUtils.focusedApplicationPID); unread/foreign focus still refuses.
+            func inFront() -> Bool { behind || runtime.focusedApplicationPID() == pid }
             guard !Task.isCancelled, runtime.logicProPID() == pid,
-                  let windows = runtime.onScreenWindowList(), runtime.focusedApplicationPID() == pid,
-                  AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true else { return nil }
+                  let windows = runtime.onScreenWindowList(), inFront(),
+                  behind || AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true
+            else { return nil }
             let popups = LogicOnScreenWindows.logicOwned(windows, logicPID: pid)
                 .filter { $0.layer == LogicOnScreenWindows.popupMenuLevel }
             guard popups.count == 1, let frame = popups[0].bounds,
@@ -3924,8 +3982,8 @@ extension AccessibilityChannel {
                   AXHelpers.getRole(root, runtime: runtime.ax) == kAXMenuRole as String,
                   case .success(let rows) = AXHelpers.childrenResult(root, runtime: runtime.ax),
                   rows.filter({ CFEqual($0, hit) }).count == 1,
-                  AXHelpers.getPosition(root, runtime: runtime.ax) == frame.origin,
-                  AXHelpers.getSize(root, runtime: runtime.ax) == frame.size,
+                  LogicOnScreenWindows.window(frame, holdsMenuAt: AXHelpers.getPosition(root, runtime: runtime.ax),
+                                              size: AXHelpers.getSize(root, runtime: runtime.ax)),
                   let wrapper: AXUIElement = AXHelpers.getAttribute(root, kAXParentAttribute as String, runtime: runtime.ax),
                   AXHelpers.getRole(wrapper, runtime: runtime.ax) == kAXPopUpButtonRole as String,
                   case .success(let roots) = AXHelpers.childrenResult(wrapper, runtime: runtime.ax),
@@ -3937,7 +3995,7 @@ extension AccessibilityChannel {
                   let finalWindows = runtime.onScreenWindowList(),
                   LogicOnScreenWindows.logicOwned(finalWindows, logicPID: pid)
                     .filter({ $0.layer == LogicOnScreenWindows.popupMenuLevel }) == popups,
-                  !Task.isCancelled, runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid else { return nil }
+                  !Task.isCancelled, runtime.logicProPID() == pid, inFront() else { return nil }
             return .init(root: root, wrapper: wrapper, window: popups[0])
         }
     }

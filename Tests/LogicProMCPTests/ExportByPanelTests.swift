@@ -37,6 +37,29 @@ struct ExportByPanelTests {
         func save() throws { try Data([1, 2]).write(to: URL(fileURLWithPath: mine + "/Alternatives/000/ProjectData")) }
     }
 
+    @Test(arguments: ["on", "off", "unreadable"])
+    func bounceReportsMetronomeWithoutBlocking(_ state: String) throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        var logic = model.logic
+        var reads = 0
+        logic.metronome = {
+            reads += 1
+            #expect(model.front == 0 && model.presses == 0)
+            return state == "unreadable" ? nil : state == "on"
+        }
+        let request = place.request()
+        let outcome = ProjectBounce.perform(request, logic: logic)
+        let result = ProjectBounce.envelope(outcome, request)
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect(reads == 1 && model.presses == 1)
+        #expect(body["state"] as? String == "A")
+        #expect(body["metronome"] as? String == state)
+        #expect((body["advice"] == nil ? "off" : "on") == (state == "on" ? "on" : "off"))
+        let refused = ProjectBounce.perform(request, logic: logic)
+        #expect(refused.stage == "artifact_exists" && reads == 1 && model.presses == 1)
+    }
+
     @Test func destinationRowsRebuiltAfterDisablingMP3() throws {
         let place = try Place(), model = place.logic()
         defer { place.scratch.remove() }
@@ -82,6 +105,56 @@ struct ExportByPanelTests {
         #expect(answer.stage == "new_folder_unreadable")
         #expect(!model.panelIsOpen())
         #expect(model.presses == 0)
+    }
+
+    @Test("New Folder answered with an error while its sheet opened: the stems are exported")
+    func newFolderAnsweredWithAnError() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.newFolderAnswersError = true
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(model.presses == 1)
+        #expect(!model.panelIsOpen())
+    }
+
+    @Test("Create answered with an error while it made and selected the folder: the stems are exported")
+    func createAnsweredWithAnError() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.createAnswersError = true
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(model.presses == 1)
+        #expect(!model.panelIsOpen())
+    }
+
+    @Test("a step after New Folder fails: the run cancels its own sheet, then its own panel")
+    func failureAfterNewFolderClosesItsSheetThenItsPanel() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        (model.newFolderAnswersError, model.rejectFolderWrite) = (true, true)
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "new_folder_unreadable")
+        #expect(!model.panelIsOpen())
+        #expect(model.presses == 0)
+        let hint = answer.hint ?? ""
+        #expect(!hint.contains("left open"))
+    }
+
+    @Test("a sheet this run did not open stays, and the panel under it; the answer names it")
+    func sheetOfTheUserStays() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.beforeProof = { $0.userSheet = true }
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "unexpected_sheet")
+        #expect(model.userSheet)
+        #expect(model.userSheetPresses == 0)
+        #expect(model.panelIsOpen())
+        #expect(model.presses == 0)
+        let hint = answer.hint ?? ""
+        #expect(hint.contains("A sheet was left open on the export panel."))
     }
 
     @Test func replacedDeliveredAudioCannotBeRecovered() throws {
@@ -660,6 +733,40 @@ struct ExportByPanelTests {
         #expect(place.files(folder) == ["Bass.wav", "Same.wav"])
     }
 
+    @Test("Logic's working file beside the stems, removed when it is done, is no result: the stems are delivered")
+    func stemsBesideARemovedWorkingFile() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.workingFile = true
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(outcome.files == [place.out + "/Same stems/Bass.wav", place.out + "/Same stems/Same.wav"])
+    }
+
+    @Test("a panel that shows its files as a list goes into the new folder and selects nothing: the stems are exported")
+    func stemsFromAListView() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.listView = true
+        try Data([1]).write(to: URL(fileURLWithPath: place.foreign + "/Earlier.aif"))
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(outcome.files == [place.out + "/Same stems/Bass.wav", place.out + "/Same stems/Same.wav"])
+    }
+
+    @Test("a list of an empty folder leaves no way to find the new folder: refused and named, with nothing left open")
+    func stemsFromAListOfAnEmptyFolder() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.listView = true
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "new_folder_unverified")
+        #expect(!model.panelIsOpen())
+        #expect(model.presses == 0)
+        let hint = answer.hint ?? ""
+        #expect(hint.contains("shows its files as a list"))
+    }
+
     @Test("stems of a project that was saved since are not taken")
     func stemsOfASavedProject() throws {
         let place = try Place(), model = place.logic()
@@ -703,6 +810,69 @@ struct ExportByPanelTests {
         #expect(outcome.state == .refused)
         #expect(outcome.stage == "output_folder_not_writable")
         #expect(model.menuPresses == 0)
+    }
+
+    // MARK: Range
+
+    @Test("a project bounce covers the whole project, whatever is selected in it")
+    func wholeProjectDespiteASelection() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        (model.projectEnd, model.range) = (512, (52, 56)) // bar 14 of 128
+        var request = place.request()
+        request.range = .project
+        let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
+        #expect(outcome.state == .verified)
+        #expect(model.range == (0, 512))
+        #expect(model.rangeSteps < 40)
+        let settings = try #require(sharedJSONObject(ProjectBounce.envelope(outcome, request).message)?["settings"] as? [String: Any])
+        #expect(settings["start"] as? String == "1 1 1 1" && settings["end"] as? String == "129 1 1 1")
+        let whole = try #require(settings["whole_project"] as? Bool)
+        #expect(whole)
+    }
+
+    @Test("a range that cannot be set to the project is refused before the bounce, and named")
+    func rangeNotTaken() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        (model.projectEnd, model.range, model.rangeIsStuck) = (512, (4, 8), true)
+        var request = place.request()
+        request.range = .project
+        let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
+        #expect(outcome.state == .refused && outcome.stage == "range_not_project" && !outcome.fired)
+        let hint = try #require(outcome.hint)
+        #expect(hint.contains("2 1 1 1 to 3 1 1 1"))
+        #expect(model.presses == 0 && model.open == .none && place.files(place.out).isEmpty)
+    }
+
+    @Test("a cancel while the range is set is answered as a cancel, with nothing bounced and no window left")
+    func cancelledRange() async throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        (model.projectEnd, model.range) = (512, (52, 56))
+        model.whenStepped = { withUnsafeCurrentTask { $0?.cancel() } }
+        var request = place.request()
+        request.range = .project
+        let asked = request, logic = CycleBox().attach(model.logic)
+        let outcome = await Task { ProjectBounce.perform(asked, logic: logic) }.value
+        #expect(outcome.state == .refused && outcome.stage == "cancelled" && !outcome.fired)
+        #expect(model.rangeSteps == 1 && model.presses == 0 && model.open == .none)
+    }
+
+    @Test("a selection's and an unnamed range leave Start and End as Logic shows them, and the answer says so")
+    func rangeLeftAlone() throws {
+        for range in [ProjectBounce.Range.selection, nil] {
+            let place = try Place(), model = place.logic()
+            defer { place.scratch.remove() }
+            (model.projectEnd, model.range) = (512, (4, 8))
+            var request = place.request()
+            request.range = range
+            let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
+            #expect(outcome.state == .verified && model.rangeSteps == 0)
+            let shown = try #require(outcome.settings)
+            let whole = try #require(shown.wholeProject)
+            #expect(shown.start == "2 1 1 1" && !whole)
+        }
     }
 
     // MARK: Reading the window

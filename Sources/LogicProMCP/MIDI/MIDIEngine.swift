@@ -171,6 +171,8 @@ actor MIDIEngine: CoreMIDIEngineProtocol {
     }
 
     private func startResources() throws {
+        let ownershipLock = try acquireOwnershipLock(named: ServerConfig.virtualMIDISourceName)
+        defer { ownershipLock.release() }
         let (clientStatus, createdClient) = runtime.createClient(
             ServerConfig.virtualMIDISourceName,
             MIDIEngine.logMIDINotification
@@ -178,15 +180,6 @@ actor MIDIEngine: CoreMIDIEngineProtocol {
         guard clientStatus == noErr else {
             throw MIDIEngineError.clientCreationFailed(clientStatus)
         }
-
-        let ownershipLock: VirtualMIDIEndpointOwnershipLock
-        do {
-            ownershipLock = try acquireOwnershipLock(named: ServerConfig.virtualMIDISourceName)
-        } catch {
-            runtime.disposeClient(createdClient)
-            throw error
-        }
-        defer { ownershipLock.release() }
 
         do {
             try rejectForeignEndpoint(named: ServerConfig.virtualMIDISourceName)
@@ -435,6 +428,13 @@ enum MIDIEngineError: Error, Sendable, CustomStringConvertible {
     case ownershipLockUnavailable(name: String, reason: String)
     case uniqueIDCollision(name: String, kind: VirtualMIDIEndpointKind, uniqueID: Int32)
     case uniqueIDAssignmentFailed(name: String, kind: VirtualMIDIEndpointKind, status: OSStatus)
+
+    var heldElsewhere: Bool {
+        switch self {
+        case .ownershipLockHeld, .foreignEndpointConflict: true
+        default: false
+        }
+    }
 
     var description: String {
         switch self {

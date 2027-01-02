@@ -33,7 +33,7 @@ struct SavedTrackColorTests {
     }
 
     // Only this test's sequential calls mutate the disposable document.
-    private final class Document: @unchecked Sendable {
+    final class Document: @unchecked Sendable {
         let url: URL
         var dirty = false
         var unreadable = false
@@ -59,14 +59,14 @@ struct SavedTrackColorTests {
         }
 
         var reader: SavedTrackColor.Reader {
-            .init(document: { self.unreadable ? nil : (self.url.path, self.dirty) }, names: {
+            .init(document: { self.unreadable ? nil : (self.url.path, self.dirty) }, headers: {
                 if self.changeDuringRead { self.dirty = true }
-                return [0: "Target", 1: "Control"]
+                return [.init(name: "Target"), .init(name: "Control")]
             })
         }
 
         func write(_ binding: SavedTrackColor.Reading, _ old: Int, _ new: Int, digest: String? = nil) async -> SavedTrackColor.Writer.Outcome {
-            let writer = SavedTrackColor.Writer(reader: reader, select: {
+            let writer = SavedTrackColor.Writer(reader: reader, select: { _ in
                 self.selections += 1
                 return true
             }, selected: { self.selected }, press: { index, authorize, willClick in
@@ -136,7 +136,7 @@ struct SavedTrackColorTests {
         var rows = saved.rows
         rows[1].uuid = rows[0].uuid
         let linked = SavedTrackColor.Snapshot(data: saved.data, bundleID: saved.bundleID,
-            stamp: saved.stamp, sha: saved.sha, rows: rows)
+            stamp: saved.stamp, sha: saved.sha, rows: rows, visible: saved.visible, rail: saved.rail)
         #expect(saved.reading(0).known)
         #expect(linked.reading(0).reason == "ambiguous_track_object")
         var bytes = saved.data.bytes
@@ -153,6 +153,34 @@ struct SavedTrackColorTests {
         #expect(!refused.attempted)
         #expect(doc.selections == 0)
         #expect(doc.saves == 0)
+    }
+
+    @Test func twinsHaveDistinctSavedBindings() throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let url = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: OfflineOrganizeTests.projectBytes(["X", "X"]))
+        let reader = SavedTrackColor.Reader(document: { (url.path, false) }, headers: { [.init(name: "X"), .init(name: "X")] })
+        let rows = try reader.read(url.path)
+        #expect(rows.reading(0).known && rows.reading(1).known)
+        #expect(rows.reading(0).row_uuid != rows.reading(1).row_uuid)
+    }
+
+    @Test func foldedHeaderKeepsFollowingColor() throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        var data = try LogicProjectData(bytes: OfflineOrganizeTests.projectBytes(["A", "B", "C", "D"]))
+        try data.createTrackStack(name: "Pair", members: ["Audio 2", "Audio 3"])
+        try data.setTrackColour("Audio 4", 45)
+        let url = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: data.bytes)
+        let reader = SavedTrackColor.Reader(document: { (url.path, false) }, headers: {
+            [.init(name: "A"), .init(name: "Pair", isStackHeader: true, collapsed: true), .init(name: "D")]
+        })
+        let saved = try reader.read(url.path)
+        #expect(saved.visible == [0, 1, 4])
+        #expect(saved.reading(2).palette_index == 45)
+        #expect(saved.reading(1).known)
+        #expect(saved.hidden(saved.savedReading(2)))
+        #expect(!saved.hidden(saved.reading(2)))
     }
 
     @Test func sessionColorFollowsDocument() throws {
@@ -223,9 +251,9 @@ struct SavedTrackColorTests {
         let doc = try Document(dir)
         let file = try OfflineProjectEditor.projectDataURL(doc.url)
         let original = try Data(contentsOf: file)
-        let reader = SavedTrackColor.Reader(document: doc.reader.document, names: {
+        let reader = SavedTrackColor.Reader(document: doc.reader.document, headers: {
             do { try original.write(to: file, options: .atomic) } catch { return nil }
-            return [0: "Target", 1: "Control"]
+            return [.init(name: "Target"), .init(name: "Control")]
         })
         do {
             _ = try reader.read(doc.url.path)
@@ -248,6 +276,75 @@ struct SavedTrackColorTests {
         #expect(doc.selections == 1 && doc.saves == 1)
         let restored = await doc.write(original.reading(0), 73, 81, digest: digest)
         #expect(restored.verified)
+    }
+
+    @Test func alreadyRightDoesNotSelectOrSave() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try Document(dir)
+        let binding = try doc.reader.read(doc.url.path).reading(0)
+        let result = await doc.write(binding, 81, 81)
+        #expect(result.verified && !result.attempted && result.observed == 81)
+        #expect(doc.selections == 0 && doc.saves == 0)
+    }
+
+    @Test(arguments: ["invalid", "missed", "cancel", "same", "two"])
+    func batchColor(fault: String) async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try Document(dir)
+        let before = try doc.reader.read(doc.url.path)
+        let entries = [
+            SavedTrackColor.Writer.Entry(index: 0, name: "Target", binding: before.reading(0), expected: 81, color: 11),
+            .init(index: 1, name: "Control", binding: before.reading(1), expected: fault == "invalid" ? 75 : 81,
+                  color: fault == "same" ? 11 : 45)
+        ]
+        let result = await Task {
+            let writer = SavedTrackColor.Writer(reader: doc.reader, select: { wanted in
+                doc.selected = wanted
+                doc.selections += 1
+                return true
+            }, selected: { doc.selected }, press: { color, authorize, click in
+                try authorize()
+                click()
+                doc.pending = color
+                doc.dirty = true
+                if fault == "cancel" { withUnsafeCurrentTask { $0?.cancel() } }
+            }, save: { _ in
+                doc.saves += 1
+                do {
+                    var data = before.data
+                    try data.setTrackColour("Audio 1", 11)
+                    if fault != "missed" { try data.setTrackColour("Audio 2", doc.pending ?? 0) }
+                    try Data(data.bytes).write(to: OfflineProjectEditor.projectDataURL(doc.url))
+                    doc.dirty = false
+                    return true
+                } catch { return false }
+            })
+            return await writer.apply(path: doc.url.path, entries: entries)
+        }.value
+        let inverse = TrackDispatcher.colorInverse(refs: ["a", "b"], entries: entries, observations: result.observations)
+        switch fault {
+        case "invalid":
+            #expect(result.invalid == [1] && !result.attempted && doc.selections == 0 && doc.saves == 0)
+        case "cancel":
+            #expect(inverse == nil)
+            #expect(result.attempted && !result.verified && doc.selections == 1 && doc.saves == 0)
+        case "missed":
+            let undo = try #require(inverse)
+            #expect(undo.count == 1)
+            #expect(undo.first?["target_ref"] as? String == "a")
+            let expected = try #require(undo.first?["expected_before"] as? Int)
+            let color = try #require(undo.first?["color"] as? Int)
+            doc.selected = [0]
+            let restored = await doc.write(entries[0].binding, expected, color)
+            #expect(restored.verified)
+            #expect(try doc.reader.read(doc.url.path).reading(0).palette_index == 81)
+            #expect(result.attempted && !result.verified && result.observations == [0: 11, 1: 81])
+        default:
+            #expect(result.verified && result.saves == 1 && doc.saves == 1)
+            #expect(doc.selections == (fault == "same" ? 1 : 2))
+        }
     }
 
     @Test func savedInverseAndRetry() async throws {

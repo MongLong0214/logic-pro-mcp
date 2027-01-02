@@ -680,7 +680,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         }
         if Task.isCancelled {
             return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
+                error: .cancelled,
                 hint: "send_chord.keycmd cancelled after \(startedNotes.count) of \(notes.count) note-ons; each sent note-on got its note-off",
                 extras: ["operation": "midi.send_chord.keycmd", "cancelled": true,
                          "note_on_count": startedNotes.count, "note_off_count": startedNotes.count]
@@ -823,12 +823,13 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
             if targetNs > nowNs {
                 try? await Task.sleep(nanoseconds: targetNs - nowNs)
             }
+            if Task.isCancelled { break }
             let onBytes = buildNoteOnBytes(channel: event.channel, note: event.pitch, velocity: event.velocity)
             do {
                 try await transport.send(onBytes)
                 startedEvents.append(event)
             } catch {
-                let settledFailure = await waitForKeyCmdNoteOffTasks(noteOffTasks)
+                let settledFailure = await settleSequenceNoteOffs(noteOffTasks)
                 let cleanup = await attemptKeyCmdNoteCleanup(
                     startedEvents.map(\.pitch),
                     channels: startedEvents.map(\.channel)
@@ -865,7 +866,22 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
                 try? await Task.sleep(nanoseconds: endTargetNs - nowNs)
             }
         }
-        if let failure = await waitForKeyCmdNoteOffTasks(noteOffTasks) {
+        let failure = await settleSequenceNoteOffs(noteOffTasks)
+        if Task.isCancelled {
+            let pending = failure?.indices.map { startedEvents[$0] } ?? []
+            let cleanup = await attemptKeyCmdNoteCleanup(pending.map(\.pitch), channels: pending.map(\.channel))
+            var extras = terminalPartialSendExtras([
+                "operation": "midi.play_sequence.keycmd", "cancelled": true,
+                "note_on_count_requested": events.count,
+                "note_on_count": startedEvents.count,
+                "note_off_count": startedEvents.count - cleanup.failureCount,
+            ], noteOnCountSent: startedEvents.count, cleanup: cleanup, priorCleanupSendFailures: failure?.sendFailures ?? 0)
+            extras["write_attempted"] = !startedEvents.isEmpty
+            return .error(HonestContract.encodeStateC(
+                error: .cancelled, hint: "Sequence cancelled", extras: extras
+            ))
+        }
+        if let failure {
             let cleanup = await attemptKeyCmdNoteCleanup(
                 events.map(\.pitch),
                 channels: events.map(\.channel)
@@ -993,23 +1009,5 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         return KeyCmdNoteOffFailure(count: failureCount, firstError: firstError)
     }
 
-    private func waitForKeyCmdNoteOffTasks(
-        _ tasks: [Task<Void, Error>]
-    ) async -> KeyCmdNoteOffFailure? {
-        var failureCount = 0
-        var firstError: (any Error)?
-        for task in tasks {
-            do {
-                try await task.value
-            } catch {
-                failureCount += 1
-                if firstError == nil {
-                    firstError = error
-                }
-            }
-        }
-        guard let firstError else { return nil }
-        return KeyCmdNoteOffFailure(count: failureCount, firstError: firstError)
-    }
 
 }

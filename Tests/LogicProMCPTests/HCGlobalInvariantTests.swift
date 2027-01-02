@@ -345,6 +345,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_edit", command: "select_all", params: [:], operation: "edit.select_all", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "split", params: [:], operation: "edit.split", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "join", params: [:], operation: "edit.join", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_edit", command: "region_tempo", params: [:], operation: "edit.region_tempo", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "quantize", params: ["value": .string("1/16")], operation: "edit.quantize", destinations: [], invariant: .minimumV1),
             // #575: routes to the REGION channel rather than to an `edit.*` operation — the command
             // is an edit-family verb on the current selection, the implementation lives with the
@@ -383,6 +384,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_project", command: "bounce", params: [:], operation: "project.bounce", destinations: [], invariant: .minimumV1),
             // #1906: a missing source is refused before Logic or any file is touched.
             RouteCase(tool: "logic_project", command: "offline_edit", params: ["source": .string("/nonexistent/lpm-1906.logicx"), "destination": .string("/nonexistent/lpm-1906-out.logicx"), "confirmed": .bool(true), "edits": .array([.object(["field": .string("tempo"), "value": .int(120)])])], operation: "project.offline_edit", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_project", command: "tempo_mode", params: ["mode": .string("adapt")], operation: "project.tempo_mode", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_project", command: "set_tempo_event", params: ["confirmed": .bool(false)], operation: "project.set_tempo_event", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_project", command: "cleanup_apply", params: ["step_id": .string("rename_duplicate_kick_0_1"), "confirmed": .bool(true), "names": .string("Kick L,Kick R")], operation: "project.cleanup_apply", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_project", command: "apply_session_repair", params: [:], operation: "project.apply_session_repair", destinations: [], invariant: .minimumV1),

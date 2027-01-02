@@ -8,6 +8,12 @@ protocol VirtualPortManaging: Actor {
         onReceive: @escaping @Sendable (UnsafePointer<MIDIEventList>, UnsafeMutableRawPointer?) -> Void
     ) throws -> MIDIPortManager.MIDIPortPair
     func endpointCensus(name: String) -> VirtualMIDIEndpointCensus
+    /// Takes one port away; the next creation makes new endpoints of the same name.
+    func removePort(name: String)
+}
+
+extension VirtualPortManaging {
+    func removePort(name: String) {}
 }
 
 extension VirtualPortManaging {
@@ -241,22 +247,24 @@ actor MIDIPortManager: VirtualPortManaging {
     /// Number of active ports.
     var portCount: Int { ports.count }
 
+    func removePort(name: String) {
+        guard let pair = ports.removeValue(forKey: name) else { return }
+        let sourceDisposed = disposeOwnedEndpoint(pair.source)
+        if let dest = pair.destination {
+            _ = disposeOwnedEndpoint(dest)
+        }
+        if !sourceDisposed {
+            Log.warn(
+                "Could not dispose source for port '\(name)'; retaining process ownership until a successful disposal",
+                subsystem: "midi"
+            )
+        }
+        Log.info("Disposed port: \(name)", subsystem: "midi")
+    }
+
     /// Stop and dispose all ports.
     func stop() {
-        for (name, pair) in ports {
-            let sourceDisposed = disposeOwnedEndpoint(pair.source)
-            if let dest = pair.destination {
-                _ = disposeOwnedEndpoint(dest)
-            }
-            if !sourceDisposed {
-                Log.warn(
-                    "Could not dispose source for port '\(name)'; retaining process ownership until a successful disposal",
-                    subsystem: "midi"
-                )
-            }
-            Log.info("Disposed port: \(name)", subsystem: "midi")
-        }
-        ports.removeAll()
+        for name in Array(ports.keys) { removePort(name: name) }
         if client != 0 {
             _ = runtime.disposeClient(client)
             client = 0
@@ -362,6 +370,13 @@ enum MIDIPortError: Error, CustomStringConvertible {
     case ownershipLockUnavailable(name: String, reason: String)
     case uniqueIDCollision(name: String, kind: VirtualMIDIEndpointKind, uniqueID: Int32)
     case uniqueIDAssignmentFailed(name: String, kind: VirtualMIDIEndpointKind, status: OSStatus)
+
+    var heldElsewhere: Bool {
+        switch self {
+        case .ownershipLockHeld, .foreignEndpointConflict: true
+        default: false
+        }
+    }
 
     var description: String {
         switch self {

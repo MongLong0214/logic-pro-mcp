@@ -158,10 +158,23 @@ extension AXLogicProElements {
     /// instrument slot has none, and it sits below the strip's MIDI effect slot and above every
     /// insert.
     ///
+    /// #2048 (Logic 13.0.1, en and fr, measured by Scripts/livekit/probe_2048_strips.py): the Mixer's MIDI
+    /// Effects row can be hidden, and the instrument slot can be empty. The instrument slot keeps its row
+    /// either way: directly below the MIDI effect slot, or directly below the EQ display while that row is
+    /// hidden, on a strip that shows neither an input slot nor a channel mode (an audio or Aux strip's row
+    /// there). Loaded, it is a group without an insert bar; empty, a childless button (`Instrument`, Help
+    /// "Instrument slot."), and then the top insert below it comes without an insert bar. The empty
+    /// button publishes its own Help, so it is never taken for an empty insert either
+    /// (`languageNeutralEmptySlotCandidate`). With the Input / Instrument row hidden the top audio row sits
+    /// right below the MIDI effect slot; a plug-in there has its bar only if the hidden instrument slot is
+    /// loaded. With the EQ row hidden too the topmost slot is looked at. What tells a plug-in without a bar
+    /// from the instrument in all of these is the gap below it (`standsApart`).
+    ///
     /// Anything that rule cannot account for makes every slot `unclassified`: a slot without a
-    /// readable frame, two slots at the same height, an instrument-family strip whose instrument
-    /// slot is not exactly one bare group between the MIDI effect slot and the inserts. Screen
-    /// order is not guessed from AX order, and an instrument slot is never offered as an insert.
+    /// readable frame, two slots at the same height, two elements in the instrument row, a slot above
+    /// the instrument slot, or, below a MIDI effect slot with nothing of an instrument slot under it, a
+    /// plug-in without its insert bar. Screen order is not guessed from AX order, and an instrument slot
+    /// is never offered as an insert.
     static func screenOrderedInsertSlots(
         _ found: [PluginInsertSlot],
         children: [AXUIElement],
@@ -177,8 +190,10 @@ extension AXLogicProElements {
             return children.indices.contains { kinds[$0] == .audioEffect && CFEqual(children[$0], slot.element) }
         }
         let midiEffectSlot = midiEffectSlotFrame(classification, runtime: runtime)
-        // One slot on a strip with no instrument slot has one order; nothing needs a frame.
-        if found.count == 1, case .absent = midiEffectSlot {
+        // One empty slot on a strip with no MIDI effect slot has one order; nothing needs a frame.
+        // A lone plug-in may be the instrument, which its frame tells.
+        if found.count == 1, case .absent = midiEffectSlot,
+           found[0].isEmpty || elementFrame(found[0].element, runtime: runtime) == nil {
             return [found[0].numbered(0)]
         }
 
@@ -192,28 +207,138 @@ extension AXLogicProElements {
             return unclassified
         }
 
+        guard let column = framed.first?.frame else {
+            if case .absent = midiEffectSlot { return [] }
+            return unclassified
+        }
+        let separators = children.compactMap { insertSeparatorFrame($0, runtime: runtime) }
+        func hasBar(_ frame: CGRect) -> Bool {
+            separators.contains { separator in
+                abs(separator.minX - frame.minX) <= 3 && abs(separator.width - frame.width) <= 3
+                    && abs(separator.maxY - frame.minY) <= 1
+            }
+        }
+        // The instrument row: directly below the MIDI effect slot, or below the EQ display while the
+        // MIDI Effects row is hidden.
+        let anchor: CGRect?
+        switch midiEffectSlot {
+        case .unreadable: return unclassified
+        case .frame(let midiSlot): anchor = midiSlot
+        case .absent: anchor = eqDisplayFrame(children, runtime: runtime)
+        }
+        var row: [(element: AXUIElement, frame: CGRect)] = []
+        if let anchor {
+            for child in children {
+                guard let frame = elementFrame(child, runtime: runtime),
+                      abs(frame.minX - column.minX) <= 3, abs(frame.width - column.width) <= 3,
+                      frame.height >= 12, frame.height <= 24,
+                      frame.minY >= anchor.maxY - 1, frame.minY - anchor.maxY <= 12 else { continue }
+                row.append((child, frame))
+            }
+        }
+        // The EQ row hidden too: only the topmost slot can be the instrument slot, and every insert below
+        // a loaded one has its bar.
+        if anchor == nil, let top = framed.first,
+           framed.dropFirst().allSatisfy({ !$0.slot.occupied || hasBar($0.frame) }) {
+            row = [(top.slot.element, top.frame)]
+        }
+        guard row.count <= 1 else { return unclassified }
+        let index = row.first.flatMap { entry in framed.firstIndex { CFEqual($0.slot.element, entry.element) } }
+        // Loaded, the instrument slot is a group without an insert bar; empty, a childless button that is no
+        // insert (Logic 13.0.1 en: `Instrument`, Help "Instrument slot."). The top insert has no bar either
+        // while the instrument slot is empty, drawn or hidden; there the gap below tells them apart.
+        let bare = index.map { framed[$0].slot.occupied && !hasBar(framed[$0].frame) } ?? false
+        var loaded = false
+        if bare, let entry = row.first {
+            guard let input = showsInputRow(classification, runtime: runtime) else { return unclassified }
+            if !input {
+                if let apart = standsApart(entry.frame, in: children, runtime: runtime) {
+                    loaded = apart
+                } else if anchor != nil || showsRouting(classification, runtime: runtime) {
+                    return unclassified
+                }
+            }
+        }
+        let empty = row.first.map { entry in
+            index == nil && (AXHelpers.getRole(entry.element, runtime: runtime) ?? "") == (kAXButtonRole as String)
+                && AXHelpers.getChildren(entry.element, runtime: runtime).isEmpty
+        } ?? false
         switch midiEffectSlot {
         case .unreadable:
             return unclassified
         case .absent:
-            break
-        case .frame(let midiSlot):
-            let separators = children.compactMap { insertSeparatorFrame($0, runtime: runtime) }
-            let bare = framed.filter { entry in
-                entry.slot.occupied && !separators.contains { separator in
-                    abs(separator.minX - entry.frame.minX) <= 3
-                        && abs(separator.width - entry.frame.width) <= 3
-                        && abs(separator.maxY - entry.frame.minY) <= 1
-                }
+            // Without the MIDI Effects row only a strip with neither an input slot nor a channel mode
+            // has an instrument slot there; any other strip keeps every slot it has.
+            guard let entry = row.first, loaded || empty else { break }
+            guard let input = showsInputRow(classification, runtime: runtime) else { return unclassified }
+            guard !input else { break }
+            if loaded, let index { framed.remove(at: index) }
+            guard framed.allSatisfy({ $0.frame.minY > entry.frame.minY }) else { return unclassified }
+        case .frame:
+            if loaded, let index {
+                framed.remove(at: index)
+            } else if !empty {
+                // Nothing of an instrument slot right below the MIDI effect slot: the strip hides its
+                // instrument row (measured 13.0.1 en: the top insert then sits there, with its bar if the
+                // hidden slot is loaded), and any other plug-in is an insert only with its bar.
+                guard framed.indices.allSatisfy({
+                    !framed[$0].slot.occupied || hasBar(framed[$0].frame) || (bare && $0 == index)
+                }) else { return unclassified }
             }
-            guard bare.count == 1, let instrument = bare.first,
-                  instrument.frame.minY > midiSlot.minY else {
-                return unclassified
+            if let entry = row.first {
+                guard framed.allSatisfy({ $0.frame.minY >= entry.frame.minY }) else { return unclassified }
             }
-            framed.removeAll { CFEqual($0.slot.element, instrument.slot.element) }
-            guard framed.allSatisfy({ $0.frame.minY > instrument.frame.minY }) else { return unclassified }
         }
         return framed.enumerated().map { $0.element.slot.numbered($0.offset) }
+    }
+
+    /// Whether a plug-in group without an insert bar stands apart from the audio rows, as the instrument slot
+    /// does: 6 pt above the next row or its bar, where an insert meets it (-1 pt; Logic 13.0.1 en, every row
+    /// combination of probe_2048_strips.py). Nil when nothing is drawn below it or the gap is neither.
+    private static func standsApart(_ frame: CGRect, in children: [AXUIElement], runtime: AXHelpers.Runtime) -> Bool? {
+        let below = children.compactMap { elementFrame($0, runtime: runtime) }.filter {
+            abs($0.minX - frame.minX) <= 3 && abs($0.width - frame.width) <= 3 && $0.minY > frame.midY
+        }.map(\.minY).min()
+        guard let gap = below.map({ $0 - frame.maxY }) else { return nil }
+        if abs(gap) <= 2 { return false }
+        return gap >= 5 && gap <= 12 ? true : nil
+    }
+
+    /// Whether the strip publishes an output or a send slot, so its rows are a channel strip's.
+    private static func showsRouting(_ classification: StripSlots, runtime: AXHelpers.Runtime) -> Bool {
+        classification.children.contains {
+            let kind = classification.kind($0, runtime: runtime)
+            return kind == .output || kind == .send
+        }
+    }
+
+    /// Whether the strip shows an input slot or a channel mode, which an audio or Aux strip draws in
+    /// the row where a software instrument's strip draws its instrument slot. Nil when a child did not read.
+    private static func showsInputRow(_ classification: StripSlots, runtime: AXHelpers.Runtime) -> Bool? {
+        for (index, child) in classification.children.enumerated() {
+            if let positions = classification.positions {
+                if positions[index] == .input { return true }
+            } else if case .read(let help) = classification.helps[index], StripSlot.fromHelp(help ?? "") == .input {
+                return true
+            }
+            guard case .success(let role) = slotDecidingString(child, kAXRoleAttribute, runtime: runtime) else { return nil }
+            guard role == kAXButtonRole as String else { continue }
+            guard case .success(let label) = slotDecidingString(child, kAXDescriptionAttribute, runtime: runtime)
+            else { return nil }
+            if let label, AXLocalePolicy.mixerChannelModeControl.matches(label, mode: .exactStrict) { return true }
+        }
+        return false
+    }
+
+    /// The frame of the strip's one EQ display button, or nil.
+    private static func eqDisplayFrame(_ children: [AXUIElement], runtime: AXHelpers.Runtime) -> CGRect? {
+        let frames = children.compactMap { child -> CGRect? in
+            guard (AXHelpers.getRole(child, runtime: runtime) ?? "") == (kAXButtonRole as String),
+                  AXLocalePolicy.mixerEQButton.matches(AXHelpers.getDescription(child, runtime: runtime) ?? "",
+                                                       mode: .exactStrict) else { return nil }
+            return elementFrame(child, runtime: runtime)
+        }
+        return frames.count == 1 ? frames[0] : nil
     }
 
     private enum MIDIEffectSlotReading {
@@ -486,6 +611,11 @@ extension AXLogicProElements {
         )
         guard subrole != (kAXSwitchSubrole as String) else { return false }
         guard AXHelpers.getChildren(element, runtime: runtime).isEmpty else { return false }
+        // #2048: a button that publishes its own Help is what that Help says. An empty insert's Help names
+        // it an Audio Effect slot, which `isEmptyAudioPluginSlot` accepts before this fallback; any other
+        // Help (French "Slot d’instrument", an empty instrument slot beside the inserts) is no insert.
+        let help = AXHelpers.getHelp(element, runtime: runtime)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard help.isEmpty else { return false }
         return !isKnownNonInsertButtonText(elementSearchText(element, runtime: runtime))
     }
 
@@ -1212,8 +1342,7 @@ extension AXLogicProElements {
             description.hasSuffix(" Q") ? description + "-Factor" : description
         }
         private static func text(_ label: AXUIElement, _ runtime: AXHelpers.Runtime) -> String? {
-            (AXHelpers.getAttribute(label, kAXValueAttribute as String, runtime: runtime) as String?)?
-                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ":")))
+            (AXHelpers.getAttribute(label, kAXValueAttribute as String, runtime: runtime) as String?).map(ParameterLabel.name)
         }
         private static func cell(of element: AXUIElement, _ runtime: AXHelpers.Runtime) -> AXUIElement? {
             var node = element

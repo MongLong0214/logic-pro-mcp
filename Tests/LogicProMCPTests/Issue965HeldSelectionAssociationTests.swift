@@ -1973,6 +1973,13 @@ struct Issue965HeldSelectionAssociationTests {
                 }
                 return true
             }
+            f.routingChildrenResult = { element in
+                guard profile == "owned", CFEqual(element, view), !probe.injected,
+                      !b.makeAXRuntime().children(view).isEmpty else { return nil }
+                probe.injected = true
+                Thread.sleep(forTimeInterval: 1.55) // The first empty menu read outlasts the open wait.
+                return .success([])
+            }
             f.routingAction = { element, action in
                 if CFEqual(element, view), action == kAXPressAction as String { b.setChildren(view, [root]); return true }
                 if CFEqual(element, root), action == kAXCancelAction as String { b.setChildren(view, []); return true }
@@ -1993,6 +2000,7 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(f.selections.count == 2, "Foreign geometry must refuse before any renewal selection")
             }
             let positive = ["owned", "stable_frames", "stable_recovery_frames"].contains(profile)
+            if profile == "owned" { #expect(probe.injected) }
             if positive || profile == "ack_only" { #expect(probe.leaves == 2 && probe.writes == 1) }
             else { #expect(probe.writes == 0) }
             if profile == "unread_geometry" { #expect(probe.injected, "Reach the actual deciding native geometry read") }
@@ -2128,7 +2136,8 @@ struct Issue965HeldSelectionAssociationTests {
             f.builder.setRole(owner, kAXGroupRole as String)
             f.builder.setFrame(f.window, x: 0, y: 30, width: 1000, height: 800)
             f.builder.setFrame(owner, x: 0, y: 300, width: 1000, height: 530)
-            f.builder.setFrame(f.mixer, x: 0, y: 300, width: 2000, height: 600)
+            // A bar that is always shown stands in a gutter below the strips (13.0.1).
+            f.builder.setFrame(f.mixer, x: 0, y: 300, width: 2000, height: fault.hasSuffix("_gutter") ? 514 : 600)
             f.builder.setChildren(owner, [f.mixer, controls])
             f.builder.setChildren(f.window, [f.rail, owner, f.builder.element(1_965_720)])
             f.builder.setRole(horizontal, kAXScrollBarRole as String)
@@ -2164,6 +2173,10 @@ struct Issue965HeldSelectionAssociationTests {
                 f.builder.setChildren(otherAxis, [otherThumb]); f.builder.setChildren(otherThumb, [])
             }
             f.routingFocusHit = { _, point in
+                // Its thumb is a button there; only its edge reads as the bar.
+                if fault.hasSuffix("_gutter") {
+                    return .success(point.y < 813 ? f.mixer : point.y < 817 ? horizontal : controls)
+                }
                 if probe.leafPresses == 1 && fault.contains("_estimate") { return .success(nil) }
                 if probe.viewportWrites == 1 && fault.hasSuffix("_estimate_fade") {
                     probe.injected = true
@@ -2246,7 +2259,10 @@ struct Issue965HeldSelectionAssociationTests {
             competingRoot, horizontal, thumb, otherAxis) = nodes
         let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
             logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
-        let geometry = try #require(held.observedMixerViewportGeometry())
+        // A selection in a short Mixer does not look at that bar: only the reading of the whole Mixer does.
+        if fault.hasSuffix("_gutter") { #expect(try #require(held.observedMixerViewportGeometry()).horizontal == nil) }
+        let geometry = try #require(fault.hasSuffix("_gutter") ? held.wholeMixerGeometry() : held.observedMixerViewportGeometry())
+        if fault.hasSuffix("_gutter") { #expect(geometry.horizontal != nil) }
         f.routingReadResult = { element, attribute in
             if nativeViewport, (CFEqual(element, horizontal) || mixedViewport && CFEqual(element, otherAxis)),
                attribute == kAXValueAttribute as String {
@@ -2446,8 +2462,12 @@ struct Issue965HeldSelectionAssociationTests {
             }
             recovered = held.effects.restoration == "restored"
         } else {
+            let routeRead = fault.contains("_route_")
             recovered = await held.recoverMixerReadability(restoring: geometry,
-                referenceIsCurrent: referenceIsCurrent, stoppingWhen: { false })
+                drawingAll: routeRead, allowHorizontalMove: routeRead,
+                referenceIsCurrent: referenceIsCurrent, stoppingWhen: {
+                    fault.hasSuffix("_route_transient_stop") && probe.leafPresses == 2
+                })
         }
         if parentFault != nil || childrenFault != nil {
             #expect(probe.injected, "Reach the actual last deciding native path/menu read")
@@ -2464,6 +2484,27 @@ struct Issue965HeldSelectionAssociationTests {
         } else if publicationReferenceFault != nil || publicationStopFault != nil || fault.hasSuffix("_mixed_late_peer") {
             #expect(!recovered)
             #expect(probe.foreignActions == 0)
+        } else if fault.contains("_route_") {
+            #expect(geometry.horizontal == nil)
+            #expect(probe.leafPresses == 2)
+            if fault.hasSuffix("_gone") {
+                #expect(recovered && probe.viewportWrites == 0)
+                #expect(held.effects.restoration == "partially_restored")
+                #expect(held.effects.mixerOriginBefore == [-55, 350])
+                #expect(held.effects.mixerOriginAfter == [-144, 350])
+                var restoration = AccessibilityChannel.StackRestoration()
+                restoration.recordScroll(recovered, held.effects)
+                let fields = AccessibilityChannel.scrollFields(held.effects)
+                #expect(fields["restoration"] as? String == "partially_restored")
+                let exact = try #require(fields["mixer_scroll_restored"] as? Bool)
+                #expect(!exact && restoration.restored)
+            } else if fault.hasSuffix("_off_one") || fault.hasSuffix("_stop") || fault.hasSuffix("_project") {
+                #expect(!recovered)
+                #expect(held.effects.restoration != "partially_restored")
+            } else {
+                #expect(recovered && probe.viewportWrites == 1)
+                #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames)
+            }
         } else if fault.contains("_transient") {
             #expect(geometry.horizontal == nil)
             #expect(probe.leafPresses == 2 && probe.foreignActions == 0)
@@ -2479,7 +2520,7 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(probe.injected)
             }
             if recovered { #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames) }
-        } else if nativeViewport && !["native_hidden_horizontal", "native_hidden_vertical",
+        } else if nativeViewport && !["native_hidden_horizontal", "native_hidden_horizontal_gutter", "native_hidden_vertical",
             "native_hidden_horizontal_initial_observation", "native_hidden_vertical_initial_observation",
             "native_hidden_horizontal_initial_observation_stop_reference",
             "native_hidden_horizontal_initial_observation_exposed", "native_hidden_vertical_initial_observation_exposed",
@@ -2512,13 +2553,19 @@ struct Issue965HeldSelectionAssociationTests {
           arguments: ["late_open", "late_leaf", "failed_open", "delayed_root", "native_container_parent",
                       "foreign_container_parent", "wrong_depth_parent", "missing_parent", "unread_parent", "late_competing_root",
                       "native_english_outputs", "native_korean_outputs", "native_japanese_outputs", "singular_filter_output",
+                      "native_hidden_horizontal_route_transient_gone",
+                      "native_hidden_horizontal_route_transient_estimate_reverse",
+                      "native_hidden_horizontal_route_transient_estimate_fade",
+                      "native_hidden_horizontal_route_transient_off_one",
+                      "native_hidden_horizontal_route_transient_stop",
+                      "native_hidden_horizontal_route_transient_late_reference_project",
                       "native_hidden_horizontal_transient", "native_hidden_horizontal_transient_short",
                       "native_hidden_horizontal_transient_early", "native_hidden_horizontal_transient_gone",
                       "native_hidden_horizontal_transient_estimate_exact", "native_hidden_horizontal_transient_estimate_corrected",
                       "native_hidden_horizontal_transient_estimate_miss", "native_hidden_horizontal_transient_estimate_fade",
                       "native_hidden_horizontal_transient_estimate_other_file",
                       "native_hidden_horizontal_transient_off_one", "native_hidden_horizontal_transient_late_reference_project",
-                      "native_hidden_horizontal", "native_hidden_horizontal_vertical", "native_hidden_horizontal_foreign",
+                      "native_hidden_horizontal", "native_hidden_horizontal_gutter", "native_hidden_horizontal_vertical", "native_hidden_horizontal_foreign",
                       "native_hidden_horizontal_boolean", "native_hidden_horizontal_ack_only", "native_hidden_horizontal_late_document",
                       "native_hidden_horizontal_late_reference_project", "native_hidden_horizontal_late_reference_control",
                       "native_hidden_horizontal_late_reference_value",

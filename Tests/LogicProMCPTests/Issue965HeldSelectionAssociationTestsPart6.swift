@@ -956,6 +956,7 @@ extension Issue965HeldSelectionAssociationTests {
                 }
             }
         }
+        let landing = MixerLanding()
         let ordinary = f.mixerSelection
         f.mixerSelection = { strip in
             if ["ignored", "write_ignored"].contains(scenario) || (scenario == "inverse" && CFEqual(strip, f.strips[0])) { return true }
@@ -971,10 +972,7 @@ extension Issue965HeldSelectionAssociationTests {
                 for (i, header) in f.headers.enumerated() {
                     f.builder.setAttribute(header, kAXSelectedAttribute as String, i == 4)
                 }
-                Task.detached {
-                    try? await Task.sleep(for: .milliseconds(50))
-                    _ = ordinary?(f.strips[2])
-                }
+                landing.schedule(after: .milliseconds(50)) { _ = ordinary?(f.strips[2]) }
                 return true
             }
             if (scenario == "inert" && CFEqual(strip, f.strips[3]))
@@ -997,6 +995,7 @@ extension Issue965HeldSelectionAssociationTests {
             ownsGate: { gate.stillOwns(claim) }, cancellationRequested: { cancelled.value })) {
             let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
                 logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            if scenario == "header_first" { held.waitForMixerSelection = { landing.advance($0) } }
             let tracks = names.indices.map { i -> TrackState in
                 var track = TrackState(id: i, name: names[i], type: .audio, isSelected: i == 0, isStackHeader: false)
                 track.selectionReadback = i == 0
@@ -1141,7 +1140,8 @@ extension Issue965HeldSelectionAssociationTests {
 
     @Test("A Mixer target is proven the same way in front of and behind another app",
           arguments: ["other", "selected", "wrong", "wrong_selected", "twin", "wrong_twin",
-                      "census", "document", "front_changes", "keeps_focus"], [false, true])
+                      "census", "document", "front_changes", "keeps_focus",
+                      "alias", "alias_selected", "alias_non_send", "wrong_alias"], [false, true])
     func mixerTargetProofInAnyAppOrder(scenario: String, behind: Bool) async throws {
         // Only a Logic behind another app may keep its focus on the old strip.
         if scenario == "keeps_focus", !behind { return }
@@ -1156,6 +1156,9 @@ extension Issue965HeldSelectionAssociationTests {
         for i in names.indices {
             f.builder.setAttribute(f.headers[i], kAXTitleAttribute as String, names[i])
             f.builder.setAttribute(f.builder.element(f.nameFieldID(i)), kAXValueAttribute as String, names[i])
+        }
+        if scenario.contains("alias") {
+            f.builder.setAttribute(f.headers[0], kAXTitleAttribute as String, "Secondary track")
         }
         configureTracksViewMixerOrder(f) { $0 }
         f.frontPID = behind ? 999 : 4242
@@ -1188,7 +1191,13 @@ extension Issue965HeldSelectionAssociationTests {
                 track: .init(window: f.window, header: f.headers[track], document: f.bundle.absoluteString, runtime: f.logic()),
                 strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[strip], document: f.bundle.absoluteString),
                 source: "held_name_order")
-            let outcome = await AccessibilityChannel.proveMixerTarget(pair, runtime: f.logic())
+            let outcome = await AccessibilityChannel.proveMixerTarget(pair, runtime: f.logic(),
+                referencedSend: scenario != "alias_non_send")
+            if scenario == "alias_selected" || scenario == "alias_non_send" {
+                #expect(outcome.pair == nil && f.mixerSelectionWrites.isEmpty)
+                #expect(outcome.effects.reason == "selected_strip_name_differs")
+                return
+            }
             #expect(f.selections.isEmpty)
             if ["census", "document"].contains(scenario) {
                 #expect(outcome.pair == nil && outcome.effects.restoration == "not_restored")
@@ -1570,10 +1579,31 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    /// The setter and the poll run serially. Advance the second host turn only
+    /// by the delays the poll actually requested, including during restoration.
+    private final class MixerLanding: @unchecked Sendable {
+        private var remaining = Duration.zero
+        private var pending: (@Sendable () -> Void)?
+
+        func schedule(after delay: Duration, _ apply: @escaping @Sendable () -> Void) {
+            #expect(pending == nil, "A second write preceded the first landing")
+            remaining = delay
+            pending = apply
+        }
+
+        func advance(_ delay: Duration) {
+            guard let apply = pending else { return }
+            remaining -= delay
+            guard remaining <= .zero else { return }
+            pending = nil
+            apply()
+        }
+    }
+
     /// The Mixer write lands in two host turns: `first` immediately, the rest of
     /// header/child/focus after `delay`. Logic 13 was observed to leave the
     /// selection on a challenge header when the loop read the first turn alone.
-    func configureTwoTurnMixerLanding(_ f: Fixture, headerFirst: Bool) {
+    private func configureTwoTurnMixerLanding(_ f: Fixture, headerFirst: Bool, landing: MixerLanding) {
         f.fault = "no_op"
         f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
         f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
@@ -1589,10 +1619,9 @@ extension Issue965HeldSelectionAssociationTests {
                 selectHeader()
                 f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
             }
-            Task.detached {
-                try? await Task.sleep(for: .milliseconds(50))
-                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
-                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            landing.schedule(after: .milliseconds(50)) {
+                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[stripIndex]])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[stripIndex])
             }
             return true
         }
@@ -1602,7 +1631,8 @@ extension Issue965HeldSelectionAssociationTests {
           arguments: [true, false])
     func mixerFallbackSettlesATwoTurnLanding(headerFirst: Bool) async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)
-        configureTwoTurnMixerLanding(f, headerFirst: headerFirst)
+        let landing = MixerLanding()
+        configureTwoTurnMixerLanding(f, headerFirst: headerFirst, landing: landing)
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
         defer { gate.release(claim) }
@@ -1610,6 +1640,7 @@ extension Issue965HeldSelectionAssociationTests {
             ownsGate: { gate.stillOwns(claim) })) {
             let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
                 logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            association.waitForMixerSelection = { landing.advance($0) }
             let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
                 allHeldHeaders: true)
             let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
@@ -1624,7 +1655,7 @@ extension Issue965HeldSelectionAssociationTests {
     /// Measured on Logic 13.0 (7801): the Mixer's selected child and focus land
     /// first, the header selection follows by up to 46 ms. A reader that samples
     /// the header and then the child can see the new child under the old header.
-    func configureChildFirstLanding(_ f: Fixture, headerLag: Duration) {
+    private func configureChildFirstLanding(_ f: Fixture, headerLag: Duration, landing: MixerLanding) {
         f.fault = "no_op"
         f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
         f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
@@ -1633,8 +1664,7 @@ extension Issue965HeldSelectionAssociationTests {
             guard let stripIndex = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
             f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
             f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
-            Task.detached {
-                try? await Task.sleep(for: headerLag)
+            landing.schedule(after: headerLag) {
                 for (index, header) in f.headers.enumerated() {
                     f.builder.setAttribute(header, kAXSelectedAttribute as String, index == stripIndex)
                 }
@@ -1646,7 +1676,8 @@ extension Issue965HeldSelectionAssociationTests {
     @Test("A Mixer challenge whose selected child lands before its header keeps custody and restores the original")
     func mixerFallbackSettlesAChildThatLandsBeforeItsHeader() async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)
-        configureChildFirstLanding(f, headerLag: .milliseconds(60))
+        let landing = MixerLanding()
+        configureChildFirstLanding(f, headerLag: .milliseconds(60), landing: landing)
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
         defer { gate.release(claim) }
@@ -1654,10 +1685,11 @@ extension Issue965HeldSelectionAssociationTests {
             ownsGate: { gate.stillOwns(claim) })) {
             let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
                 logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            association.waitForMixerSelection = { landing.advance($0) }
             let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
                 allHeldHeaders: true)
             // Let any write that is still in flight land before the final readback.
-            try await Task.sleep(for: .milliseconds(200))
+            landing.advance(.milliseconds(200))
             let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
             #expect(written == [1, 2, 3, 0], "Settling adds no write")
             #expect(pairs.count == 4)
@@ -2904,13 +2936,44 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
-    @Test("A retired source renewal keeps its guard live by reusing the held Mixer at rail focus")
-    func retiredSourceRenewalReusesHeldMixerBeforeGuardedHelp() async throws {
+    @Test("Send readback repeats an unread control bar only under ownership")
+    func sendReadbackTransport() throws {
         let f = try Fixture(withViewport: true)
+        defer { f.removeBundle() }
         let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_send_mode_verified"))
+        func stopped(_ play: Bool?, _ record: Bool?) -> Bool? {
+            AccessibilityChannel.routingTransportStopped(playing: play, recording: record,
+                retryIn: f.window, runtime: f.logic())
+        }
+        try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let recovered = try #require(stopped(nil, false))
+            #expect(recovered)
+            let active = try #require(stopped(true, nil))
+            #expect(!active)
+            let record = f.builder.element(1_965_722)
+            f.builder.setAttribute(record, kAXValueAttribute as String, 1)
+            let recording = try #require(stopped(false, nil))
+            #expect(!recording)
+            f.builder.setAttribute(record, kAXValueAttribute as String, 2)
+            #expect(stopped(false, nil) == nil)
+            f.builder.setAttribute(record, kAXValueAttribute as String, 0)
+            gate.release(claim)
+            #expect(stopped(nil, nil) == nil)
+        }
+    }
+
+    @Test("A retired source renewal keeps its guard live by reusing the held Mixer at rail focus",
+          arguments: ["normal", "retired_child", "missing_child", "gate_loss", "strip_count"])
+    func retiredSourceRenewalReusesHeldMixerBeforeGuardedHelp(_ fault: String) async throws {
+        let f = try Fixture(withViewport: true)
+        defer { f.removeBundle() }
+        let gate = LogicMutationGate()
+        let lost = SagaAbandonFlag()
         let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
         defer { gate.release(claim) }
-        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { !lost.value && gate.stillOwns(claim) })
         try await OperationTraceContext.$current.withValue(context) {
             let runtime = f.logic()
             let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
@@ -2919,6 +2982,9 @@ extension Issue965HeldSelectionAssociationTests {
                 allHeldHeaders: true)
             let source = try #require(pairs.first { CFEqual($0.track.header, f.headers[0]) })
 
+            if fault == "strip_count" { f.setInputGeometry(top: 50, renewed: false) }
+            let geometry = fault == "strip_count" ? held.observedMixerViewportGeometry() : nil
+            let injected = SagaAbandonFlag()
             let replacement = f.builder.element(1_965_998)
             f.builder.setRole(replacement, kAXLayoutItemRole as String)
             f.builder.setAttribute(replacement, kAXNumberOfCharactersAttribute as String, 0)
@@ -2931,6 +2997,13 @@ extension Issue965HeldSelectionAssociationTests {
             f.builder.setAttributeSettable(f.rail, kAXValueAttribute as String, false)
             f.selectionKeepsPassiveRailFocus = true
             f.routingReadResult = { element, attribute in
+                if !injected.value, ["retired_child", "missing_child", "gate_loss"].contains(fault),
+                   CFEqual(element, f.mixer), attribute == kAXSelectedChildrenAttribute as String {
+                    injected.set(true)
+                    if fault == "gate_loss" { lost.set(true) }
+                    if fault == "retired_child" { Thread.sleep(forTimeInterval: 2.05) }
+                    return .success((fault == "retired_child" ? [f.strips[1]] : []) as NSArray)
+                }
                 if CFEqual(element, f.rail), [kAXValueAttribute, kAXSelectedTextAttribute,
                     kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute]
                     .map({ $0 as String }).contains(attribute) {
@@ -2942,11 +3015,23 @@ extension Issue965HeldSelectionAssociationTests {
             let focus = AccessibilityChannel.OwnedTrackStackObservationNavigation.ReadFocusScope()
             focus.retainAssociation(held)
             let guardian = AXHelpers.HelpReadGuard(allowHelpReads: true, stop: { !focus.permits() })
+            var checkpoint: String?
             let observed = await AXHelpers.HelpReadGuard.$current.withValue(guardian) {
                 await AccessibilityChannel.renewSourceThroughOriginalHeader(source, original: source.strip,
                     runtime: runtime, sourceDisposition: .retiredOriginal,
-                    observingReadFocus: { focus.retainAssociation($0) })
+                    restoringMixerGeometry: geometry,
+                    addedStrips: fault == "strip_count" ? 1 : 0,
+                    observingReadFocus: { focus.retainAssociation($0) },
+                    sendEntryRefused: { checkpoint = $0 })
             }
+            if fault == "strip_count" || fault == "gate_loss" {
+                #expect(observed.source == nil)
+                #expect(checkpoint == (fault == "strip_count" ? "strip_count" : "entry_selected_child"))
+                #expect(!observed.effects.navigationPerformed)
+                return
+            }
+            if fault != "normal" { #expect(injected.value) }
+            #expect(checkpoint == nil)
             let renewed = try #require(observed.source)
             #expect(!guardian.stopped,
                 "The retired strip census must not latch Help before the current held Mixer is observed")

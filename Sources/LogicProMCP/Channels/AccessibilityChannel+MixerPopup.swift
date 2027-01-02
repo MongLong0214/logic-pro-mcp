@@ -10,12 +10,15 @@ extension AccessibilityChannel {
 
     /// Looks until `read` answers or `seconds` are over. The first look is immediate.
     static func poll<T>(_ seconds: Double, every step: Double, _ read: () -> T?) async -> T? {
-        let deadline = Date().addingTimeInterval(seconds)
-        while true {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        var last = seconds <= 0
+        repeat {
             if let found = read() { return found }
-            guard Date() < deadline, !Task.isCancelled else { return nil }
-            try? await Task.sleep(for: .seconds(step))
-        }
+            guard !last, !Task.isCancelled else { return nil }
+            if ContinuousClock.now < deadline { try? await Task.sleep(for: .seconds(step)) }
+            last = ContinuousClock.now >= deadline
+        } while !Task.isCancelled
+        return nil
     }
 
     /// One pop-up menu of Logic, opened by AXPress on the control it belongs to and closed on the menu itself.
@@ -382,6 +385,50 @@ extension AccessibilityChannel {
         }
     }
 
+    // Create can leave the main strip and all members selected, including strips
+    // whose input has not painted. Hold both native selections without replaying them.
+    struct StackSelection: @unchecked Sendable {
+        let rail: ToggleSelection
+        let mixer: AXUIElement
+        let strips: [AXUIElement]
+        let selected: [AXUIElement]
+
+        init?(mixer: AXUIElement, runtime: AXLogicProElements.Runtime) {
+            guard let rail = ToggleSelection(runtime: runtime), rail.selected.contains(true),
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(mixer, kAXSelectedChildrenAttribute as String,
+                    runtime: runtime.ax), !selected.isEmpty,
+                  let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips,
+                  selected.indices.allSatisfy({ i in
+                      guard !selected[..<i].contains(where: { CFEqual($0, selected[i]) }),
+                            strips.filter({ CFEqual($0, selected[i]) }).count == 1,
+                            let parent: AXUIElement = AXHelpers.getAttribute(selected[i], kAXParentAttribute as String,
+                                runtime: runtime.ax) else { return false }
+                      return CFEqual(parent, mixer)
+                  }) else { return nil }
+            self.rail = rail
+            self.mixer = mixer
+            self.strips = strips
+            self.selected = selected
+        }
+
+        // The scroll scope separately renews the complete rail and strip populations.
+        func selectionsMatch(_ runtime: AXLogicProElements.Runtime) -> Bool {
+            guard let live: [AXUIElement] = AXHelpers.getAttribute(mixer, kAXSelectedChildrenAttribute as String,
+                runtime: runtime.ax), selected.elementsEqual(live, by: { CFEqual($0, $1) }) else { return false }
+            return rail.headers.indices.allSatisfy {
+                AXValueExtractors.extractSelectedState(rail.headers[$0], runtime: runtime.ax) == rail.selected[$0]
+            }
+        }
+
+        func held(in current: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+            guard CFEqual(mixer, current), let live = StackSelection(mixer: current, runtime: runtime) else { return false }
+            return CFEqual(rail.rail, live.rail.rail) && rail.selected == live.rail.selected
+                && rail.headers.elementsEqual(live.rail.headers, by: { CFEqual($0, $1) })
+                && strips.elementsEqual(live.strips, by: { CFEqual($0, $1) })
+                && selected.elementsEqual(live.selected, by: { CFEqual($0, $1) })
+        }
+    }
+
     /// The Mixer with every strip in view, and the way back. All view and every channel type are needed before
     /// anything can be said about a bus nobody uses: a strip left out could be the one that uses it.
     struct WholeMixer: @unchecked Sendable {
@@ -403,9 +450,8 @@ extension AccessibilityChannel {
             init?(_ strip: AXUIElement, runtime: AXHelpers.Runtime) {
                 guard case .success(let name?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime) else { return nil }
                 self.name = name
-                let reading = AXLogicProElements.inputSlotReading(in: strip, runtime: runtime)
-                guard reading != .unreadable else { return nil }
-                input = reading
+                // A strip that was never in view names no input yet. Its name and identifier still say which one it is.
+                input = AXLogicProElements.inputSlotReading(in: strip, runtime: runtime)
                 identifier = AXHelpers.getIdentifier(strip, runtime: runtime)
             }
         }
@@ -419,7 +465,7 @@ extension AccessibilityChannel {
 
         var canRestoreSelection: Bool { selection != nil }
 
-        static func withView(runtime: AXLogicProElements.Runtime, timing: MixerPopupTiming,
+        static func withView(runtime: AXLogicProElements.Runtime, timing: MixerPopupTiming, stackRead: Bool = false,
                              refusing: (String, Bool) -> ChannelResult,
                              body: (WholeMixer) async -> ChannelResult) async -> ChannelResult {
             var setupRestored = false
@@ -437,6 +483,12 @@ extension AccessibilityChannel {
             let document = try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get()
             let selected: [AXUIElement]? = AXHelpers.getAttribute(binding.mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
             let saved = selected?.compactMap { SelectedStrip($0, runtime: runtime.ax) }
+            let heldStack = stackRead && saved?.count != selected?.count
+                ? StackSelection(mixer: binding.mixer, runtime: runtime) : nil
+            if let heldStack, let selected, !heldStack.selected.elementsEqual(selected, by: { CFEqual($0, $1) }) {
+                _ = shown.restore(runtime: runtime)
+                return refusing("The Mixer selection changed.", false)
+            }
             // Replaying a divergent Undo group would add tracks to the rail.
             // Capture both sides before All view can replace the AX objects.
             let selectedNames = rail.map { state in
@@ -464,8 +516,13 @@ extension AccessibilityChannel {
             let restored = await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
                 await Task {
                     if !(await view.reach(before, restoring: true)) { _ = await view.reach(before, restoring: true) }
-                    let selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent,
+                    let selected: Bool
+                    if let heldStack, let current = view.binding() {
+                        selected = heldStack.held(in: current.mixer, runtime: runtime)
+                    } else {
+                        selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent,
                                                                 rail: rail, document: document)
+                    }
                     let both = selected && (rail.map { original in
                         ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
                             original.current(on: original.rail, runtime: runtime) == original.selected
@@ -498,7 +555,9 @@ extension AccessibilityChannel {
                     if let deletedBus, busNumber(feeding: old.input) == deletedBus { continue }
                     let matches = live.filter { strip in
                         guard let fresh = SelectedStrip(strip, runtime: ax) else { return false }
-                        return fresh.name == old.name && fresh.identifier == old.identifier && fresh.input == old.input
+                        // A strip that was never in view shows no input slot until the Mixer has scrolled to it (LB-204).
+                        return fresh.name == old.name && fresh.identifier == old.identifier
+                            && (old.input == .noSlot || old.input == .unreadable || fresh.input == old.input)
                     }
                     guard matches.count == 1, !wanted.contains(where: { CFEqual($0, matches[0]) }) else { return nil }
                     wanted.append(matches[0])
@@ -520,7 +579,8 @@ extension AccessibilityChannel {
                     }
                     return true
                 }
-                guard allowWrite else { return false }
+                // After a scroll or a change of the view Logic names the selected strips a moment later.
+                guard allowWrite else { return nil }
                 if !attempted {
                     attempted = true
                     acknowledged = AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: ax)

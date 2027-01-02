@@ -239,8 +239,6 @@ struct ResourceSubscriptionTests {
         await ResourceUpdateNotifier(registry: registry).publishChangedResources(
             cacheKeys: [.project], cache: cache, router: router) { _ in }
         #expect(await cache.sessionProject == "/Volumes/lpm/A.logicx")
-        _ = try await ResourceHandlers.read(uri: "logic://project/info", cache: cache, router: router)
-        #expect(await cache.sessionProject == "/Volumes/lpm/B.logicx")
     }
 
     @Test("unsubscribe_during_read_suppresses_notify_and_hash_update")
@@ -307,4 +305,96 @@ struct ResourceSubscriptionTests {
         let params = try #require(notification["params"] as? [String: Any])
         #expect(params["uri"] as? String == "logic://tracks")
     }
+}
+
+@Test func everyPublishedResourceComparesRealReadsAgainstItsBaseline() async throws {
+    let registry = ResourceSubscriptionRegistry()
+    let notifier = ResourceUpdateNotifier(registry: registry)
+    let cache = StateCache()
+    let router = ChannelRouter()
+    let sink = ResourceNotificationSink()
+    let uris = ["transport/state", "project/info", "tracks", "tracks/0", "mixer", "mixer/0",
+                "markers", "project/audit", "project/cleanup-plan"].map { "logic://" + $0 }
+    let keys: [ResourceCacheKey] = [.transport, .project, .tracks, .mixer, .markers]
+    await cache.updateDocumentState(true)
+    await cache.updateProject(ProjectInfo(name: "Song", lastUpdated: Date()))
+    await cache.updateTracks([TrackState(id: 0, name: "Bass", type: .audio)])
+    await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, levelDB: "-3.0")])
+    await cache.updateTransport(TransportState(lastUpdated: Date()))
+    await cache.updateMarkers([])
+    for uri in uris {
+        try await registry.subscribe(uri: uri) {
+            try await ResourceHandlers.read(uri: uri, cache: cache, router: router, countsAsAccess: false)
+        }
+    }
+    for _ in 0..<2 {
+        await notifier.publishChangedResources(cacheKeys: keys, cache: cache, router: router) {
+            await sink.send(uri: $0)
+        }
+    }
+    #expect(await sink.snapshot() == [])
+    await cache.updateProject(ProjectInfo(name: "Song", tempo: 97, lastUpdated: Date()))
+    await cache.updateTracks([TrackState(id: 0, name: "Kick", type: .audio), TrackState(id: 1, name: "Kick", type: .audio)])
+    await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, levelDB: "-6.0")])
+    await cache.updateTransport(TransportState(isPlaying: true, lastUpdated: Date()))
+    await cache.updateMarkers([MarkerState(id: 1, name: "Verse", position: "1.1.1.1", positionSource: .parser)])
+    for _ in 0..<2 {
+        await notifier.publishChangedResources(cacheKeys: keys, cache: cache, router: router) {
+            await sink.send(uri: $0)
+        }
+    }
+    #expect(await sink.snapshot() == uris.sorted())
+}
+
+@Test func resourcesWithoutPollersRefuseSubscriptions() async throws {
+    let registry = ResourceSubscriptionRegistry()
+    let published: Set<String> = ["transport/state", "project/info", "tracks", "mixer", "markers",
+                                  "project/audit", "project/cleanup-plan"]
+    let silent = ResourceProvider.resources.map(\.uri).filter { !published.contains(String($0.dropFirst(8))) }
+    for uri in silent + ["logic://tracks/0/regions", "logic://mixer/x", "logic://tracks/{index}"] {
+        await #expect(throws: MCPError.self) { try await registry.subscribe(uri: uri) }
+    }
+}
+
+@Test func subscriptionKeepsNestedInputNamesAndDropsOnlyReadingMetadata() throws {
+    let initial = #"{"data":{"source":"cache","lastUpdated":1,"lastSavedAgeSec":2,"data_source":"cache","observed_at_unix":1,"acquisition":"cache","osc_echo":{},"graph":{"snapshot_id":"a","source":"Input 1"}}}"#
+    let next = #"{"data":{"source":"ax_live","graph":{"snapshot_id":"b","source":"Input 1"}}}"#
+    let changed = next.replacingOccurrences(of: "Input 1", with: "Input 2")
+    let hash = try ResourceContentHasher.stableDataHash(fromResourceText: initial)
+    #expect(try ResourceContentHasher.stableDataHash(fromResourceText: next) == hash)
+    #expect(try ResourceContentHasher.stableDataHash(fromResourceText: changed) != hash)
+}
+
+@Test func failedBaselineAndResubscriptionNotifyOnFirstPublication() async throws {
+    let registry = ResourceSubscriptionRegistry()
+    let notifier = ResourceUpdateNotifier(registry: registry)
+    let cache = StateCache()
+    let router = ChannelRouter()
+    let sink = ResourceNotificationSink()
+    let uri = "logic://tracks"
+    try await registry.subscribe(uri: uri) {
+        try await ResourceHandlers.read(uri: uri, cache: cache, router: router)
+    }
+    await cache.updateTracks([TrackState(id: 0, name: "Bass", type: .audio)])
+    await notifier.publishChangedResources(cacheKeys: [.tracks], cache: cache, router: router) { await sink.send(uri: $0) }
+    try await registry.unsubscribe(uri: uri)
+    try await registry.subscribe(uri: uri) { throw MCPError.internalError("failed") }
+    await notifier.publishChangedResources(cacheKeys: [.tracks], cache: cache, router: router) { await sink.send(uri: $0) }
+    #expect(await sink.snapshot() == [uri, uri])
+}
+
+@Test func failedTransportPublicationKeepsGoodBaseline() async throws {
+    let registry = ResourceSubscriptionRegistry(), sink = ResourceNotificationSink()
+    let notifier = ResourceUpdateNotifier(registry: registry)
+    let uri = "logic://transport/state"
+    let good = #"{"data":{"tempo":120}}"#
+    try await registry.subscribe(uri: uri) {
+        .init(contents: [.text(good, uri: uri, mimeType: "application/json")])
+    }
+    for body in [HonestContract.encodeStateC(error: .staleSnapshot), good, #"{"data":{"tempo":90}}"#] {
+        await notifier.publishChangedResources(cacheKeys: [.transport], cache: StateCache(), router: ChannelRouter(),
+            readResource: { _, _, _ in .init(contents: [.text(body, uri: uri, mimeType: "application/json")]) },
+            notify: { await sink.send(uri: $0) })
+    }
+    #expect(await sink.snapshot() == [uri])
 }

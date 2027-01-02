@@ -8,49 +8,6 @@ extension SetupDoctor {
         into: ["com.apple.systemevents": "systemevents"]
     ) { $0[$1.bundleID] = $1.processName.lowercased().replacingOccurrences(of: " ", with: "-") }
 
-    static func productionTCCCrossContextProbe() -> TCCCrossContextProbe {
-        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/sqlite3") else {
-            return .skipped(reason: .tccQueryUnavailable)
-        }
-        return mapTCCQueryOutcome(productionTCCRows())
-    }
-
-
-    private static func productionTCCRows() -> TCCQueryOutcome {
-        let userDB = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path
-        let systemDB = "/Library/Application Support/com.apple.TCC/TCC.db"
-        let dbs = [userDB, systemDB].filter { FileManager.default.fileExists(atPath: $0) }
-        guard !dbs.isEmpty else { return .fullDiskAccessUnavailable }
-        let logicBundleIDs = LogicProVariantPolicy.knownBundleIDs
-            .map { "'\($0)'" }
-            .joined(separator: ",")
-        let sql = """
-        SELECT service,client,auth_value,indirect_object_identifier FROM access WHERE service IN ('kTCCServiceAccessibility','kTCCServiceAppleEvents','kTCCServicePostEvent') AND (service != 'kTCCServiceAppleEvents' OR indirect_object_identifier IN (\(logicBundleIDs),'com.apple.systemevents'));
-        """
-        var rows: [TCCRow] = []
-        var sawReadableDB = false
-        for db in dbs {
-            guard let output = runProductionCommand(
-                executable: "/usr/bin/sqlite3",
-                arguments: ["file:\(db)?immutable=1", sql],
-                timeout: 1.5
-            ).output else {
-                return .queryUnavailable
-            }
-            if output.exitCode != 0 {
-                if output.stderr.localizedCaseInsensitiveContains("no such column") {
-                    return .schemaMismatch
-                }
-                continue
-            }
-            sawReadableDB = true
-            rows.append(contentsOf: parseTCCRows(output.stdout))
-        }
-        return sawReadableDB ? .rows(rows) : .fullDiskAccessUnavailable
-    }
-
-
     static func parseTCCRows(_ output: String) -> [TCCRow] {
         output.split(separator: "\n").compactMap { line in
             let columns = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)

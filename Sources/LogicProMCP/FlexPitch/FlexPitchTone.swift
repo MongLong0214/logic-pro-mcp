@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -44,7 +45,7 @@ struct FlexPitchTone: Encodable {
     }
 
     /// The pitch of one window; nil when it is quiet, clipped, without a clear period or without a fundamental.
-    private static func window(_ raw: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
+    static func window(_ raw: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
         let width = raw.count, peak = raw.map(abs).max() ?? 0
         guard raw.reduce(0, { $0 + $1 * $1 }) / Double(width) >= 0.0001,
               Double(raw.filter { abs($0) >= 0.999 * peak }.count) <= 0.06 * Double(width) else { return nil }
@@ -71,11 +72,15 @@ struct FlexPitchTone: Encodable {
     private static func nsdf(_ x: [Double], lag: Int) -> Double {
         let n = x.count - lag
         guard n > 0 else { return 0 }
-        var dot = 0.0, power = 0.0
+        // Six hundred lags for every 5 ms of a note, and every note of the bounce is read: the sums are vectors.
+        var dot = 0.0, first = 0.0, second = 0.0
         x.withUnsafeBufferPointer { p in
-            for i in 0..<n { dot += p[i] * p[i + lag]; power += p[i] * p[i] + p[i + lag] * p[i + lag] }
+            guard let base = p.baseAddress else { return }
+            vDSP_dotprD(base, 1, base + lag, 1, &dot, vDSP_Length(n))
+            vDSP_svesqD(base, 1, &first, vDSP_Length(n))
+            vDSP_svesqD(base + lag, 1, &second, vDSP_Length(n))
         }
-        return power > 0 ? 2 * dot / power : 0
+        return first + second > 0 ? 2 * dot / (first + second) : 0
     }
 
     private static func period(_ x: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
@@ -163,6 +168,7 @@ extension FlexPitchTone {
         let hz: Double?
         /// Why there is no verified bounce, in the words of the bounce itself.
         var unbound: String?
+        var audio: FlexNoteSound.Audio?
 
         static func refusal(_ message: String) -> String {
             let body = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
@@ -183,17 +189,19 @@ extension FlexPitchTone {
     static func rendered(_ path: String, start: Int, count: Int, router: ChannelRouter) async -> Render? {
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let output = directory.appendingPathComponent("Flex.wav")
+        let output = directory.appendingPathComponent("tone.wav")
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: false)
             let result = await ProjectBounce.run(params: [
-                "output_dir": .string(directory.path), "filename": .string("Flex"), "file_type": .string("wav"),
-                "bit_depth": .string("24"), "sample_rate": .int(48000), "range": .string("project"),
+                "output_dir": .string(directory.path), "filename": .string("tone"), "file_type": .string("wav"),
+                "bit_depth": .string("24"), "sample_rate": .int(48000),
                 "timeout_seconds": .int(50)
-            ], project: path) { params in
+                // The saved selection is the note's region, and no more than 60 s are read.
+            ], project: path, range: .selection) { params in
                 await router.route(operation: "project.bounce", params: params)
             }
             var reading: Double?
+            var audio: FlexNoteSound.Audio?
             var bound = false
             var origin: String?
             if result.isSuccess,
@@ -211,23 +219,34 @@ extension FlexPitchTone {
                file.processingFormat.sampleRate == 48000, file.processingFormat.channelCount == 2,
                file.length >= offset + count,
                let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32768) {
-                file.framePosition = Int64(offset)
+                // Zero count requests the whole bounded project for comparison
+                // outside the note. Keep both channels and the observed origin.
+                let whole = count == 0
+                let requested = whole ? Int(file.length) : count
+                if !whole { file.framePosition = Int64(offset) }
+                var right = [Float]()
                 var samples = [Float]()
-                while samples.count < count && !Task.isCancelled {
-                    let want = min(buffer.frameCapacity, UInt32(count - samples.count))
+                while requested <= 2_880_000 && samples.count < requested && !Task.isCancelled {
+                    let want = min(buffer.frameCapacity, UInt32(requested - samples.count))
                     guard (try? file.read(into: buffer, frameCount: want)) != nil,
                           buffer.frameLength > 0, let channels = buffer.floatChannelData else { break }
                     let part = UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength))
-                    guard part.indices.allSatisfy({ abs(part[$0] - channels[1][$0]) < 0.0001 }) else { break }
+                    if whole {
+                        right.append(contentsOf: UnsafeBufferPointer(start: channels[1], count: part.count))
+                    } else if !part.indices.allSatisfy({ abs(part[$0] - channels[1][$0]) < 0.0001 }) { break }
                     samples.append(contentsOf: part)
                 }
-                if samples.count == count { reading = measure(samples, rate: 48000)?.hz }
+                if whole, samples.count == requested {
+                    audio = .init(left: samples, right: right, region: offset)
+                } else if samples.count == requested {
+                    reading = measure(samples, rate: 48000)?.hz
+                }
             }
             // An export that was sent and not collected keeps its record here; the next bounce call reads it.
             guard bound else { return Render(hz: nil, unbound: Render.refusal(result.message)) }
             if fm.fileExists(atPath: output.path) { try fm.removeItem(at: output) }
             guard rmdir(directory.path) == 0 else { return nil }
-            return Render(hz: reading)
+            return Render(hz: reading, audio: audio)
         } catch { return nil }
     }
 }

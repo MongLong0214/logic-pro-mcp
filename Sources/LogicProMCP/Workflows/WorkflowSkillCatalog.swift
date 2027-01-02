@@ -538,7 +538,7 @@ enum WorkflowSkillCatalog {
         ],
         "logic_edit": [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all",
-            "split", "join", "quantize", "bounce_in_place", "normalize",
+            "split", "join", "quantize", "region_tempo", "bounce_in_place", "normalize",
             "duplicate", "toggle_step_input", "move_to_playhead", "rename_region", "create_region", "write_chord", "read_chords",
         ],
         "logic_navigate": [
@@ -550,11 +550,12 @@ enum WorkflowSkillCatalog {
             "is_running", "get_regions",
             "export_plan", "export_run", "export_resume",
             "audit", "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply", "organize_plan", "launch", "quit",
+            "tempo_mode",
             "set_tempo_event",
             "offline_read", "offline_edit",
         ],
         "logic_system": [
-            "health", "permissions", "refresh_cache", "export_support_bundle", "help",
+            "health", "doctor", "permissions", "refresh_cache", "export_support_bundle", "help",
             "list_recent_traces", "get_trace", "clear_traces", "setup_arm_key",
             "setup_midi_key_commands", "setup_control_surface", "dialog_state", "dialog_respond",
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",

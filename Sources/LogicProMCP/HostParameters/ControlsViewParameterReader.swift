@@ -188,6 +188,9 @@ enum ControlsViewParameterReader {
                 throw ReadFailure(status: "control_shape_unconfirmed")
             }
             let titles = try controls.map { try text($0, kAXTitleAttribute as String, runtime: runtime) }
+            #if DEBUG
+            LanguageTrace.compared("radio pair with its titles")
+            #endif
             guard titles.filter({ $0 == off }).count == 1,
                   titles.filter({ $0 == on }).count == 1 else { throw ReadFailure(status: "radio_titles_unconfirmed") }
             var states: [Bool] = []

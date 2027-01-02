@@ -376,6 +376,42 @@ struct ControlsViewParameterEnumeratorTests {
         }
     }
 
+    @Test func aLabelIsNamedWithoutItsColonAndOnlyTheChineseColonIsRewritten() {
+        for (shown, name, canonical) in [
+            ("Gain:", "Gain", "Gain:"), ("Gain\u{A0}:", "Gain", "Gain\u{A0}:"), ("Gain :", "Gain", "Gain :"),
+            ("Gain\u{FF1A}", "Gain", "Gain:"), ("Gain", "Gain", "Gain"), ("-", "-", "-"), ("-\u{FF1A}", "-", "-:"),
+        ] {
+            #expect(ParameterLabel.name(shown) == name)
+            #expect(ParameterLabel.canonical(shown) == canonical)
+        }
+    }
+
+    @Test(arguments: ["\u{A0}:", "\u{FF1A}"])
+    func theColonOfTheLanguageChangesNoName(colon: String) throws {
+        func manifest(_ rows: [RowFixture]) throws -> ControlsViewParameterEnumerator.Result {
+            let f = makeControlsFixture(rows: rows)
+            return try #require(ControlsViewParameterEnumerator.enumerate(
+                in: f.window, buildFingerprint: "Logic-13.x", runtime: f.runtime))
+        }
+        let english = try manifest(measuredRows)
+        let other = try manifest(measuredRows.map { row in
+            var row = row
+            row.label = row.label.replacingOccurrences(of: ":", with: colon)
+            return row
+        })
+        #expect(other.manifest.parameters.map(\.name) == english.manifest.parameters.map(\.name))
+        // Compared internally, a page of another language is the page that was pinned in English.
+        #expect(english.manifest.commonSignatureFingerprint == english.manifest.uiSignatureFingerprint)
+        #expect(other.manifest.commonSignatureFingerprint == english.manifest.uiSignatureFingerprint)
+        guard colon == "\u{FF1A}" else {
+            // French replies stay as they are: the label as Logic shows it.
+            #expect(other.rowObservations.first?.observedLabel == "Sync\u{A0}:")
+            return
+        }
+        #expect(other.manifest.uiSignatureFingerprint == english.manifest.uiSignatureFingerprint)
+        #expect(other.rowObservations.map(\.observedLabel) == english.rowObservations.map(\.observedLabel))
+    }
+
     @Test func manifestUsesTheMeasuredRaumRowsRolesAndReadbacks() throws {
         let fixture = makeControlsFixture()
         let result = try #require(ControlsViewParameterEnumerator.enumerate(
@@ -1418,6 +1454,125 @@ private func trimmed(_ value: String) -> String? {
     return result.isEmpty ? nil : result
 }
 
+@Suite("Measured Controls parameters")
+struct MeasuredControlTests {
+    @Test func onlyMeasuredStepsAndUnits() throws {
+        let vinyl = try #require(MeasuredControl.lookup("Vinyl"))
+        let trash = try #require(MeasuredControl.lookup("Trash"))
+        #expect(MeasuredControl.table.map(\.name) == ["Mix", "Input Gain", "Global Mix"])
+        #expect(vinyl.raw(-30) == 0 && vinyl.raw(20) == 500)
+        #expect(vinyl.raw(-30.1) == nil && vinyl.raw(20.1) == nil)
+        #expect(trash.raw(0) == 0 && trash.raw(100) == 100)
+        #expect(trash.raw(-1) == nil && trash.raw(101) == nil)
+        #expect(vinyl.neighbours(-0.05) == [-0.1, 0])
+        #expect(trash.neighbours(25.5) == [25, 26])
+        #expect(MeasuredControl.raum.neighbours(65) == [50, 80])
+        for control in [vinyl, trash] {
+            for position in 0...control.maximum {
+                #expect(control.raw(control.value(position)) == position)
+            }
+            let result = control.invalidValue("set_param_verified", 7.55)
+            let object = try JSONSerialization.jsonObject(with: Data(result.message.utf8))
+            let body = try #require(object as? [String: Any])
+            let attempted = try #require(body["write_attempted"] as? Bool)
+            #expect(!attempted)
+            #expect(body["neighbouring_values"] as? [Double] == control.neighbours(7.55))
+        }
+    }
+
+    @Test func pageBuildAndRegisteredVersionMustAgree() throws {
+        for (plugin, version, signature) in [
+            ("Vinyl", "1.13.0.605", "559e160bbefd326ba3ee436b927944e022b97867e7ec17bc9c09f7d87cc46650"),
+            ("Trash", "1.3.0.1012", "d54d6c9f045991035758c54e487ff3f5f8bb91dac62c33e6b085052eadeaed26"),
+        ] {
+            let control = try #require(MeasuredControl.lookup(plugin))
+            func page(_ image: String, _ layout: String) -> PluginCapabilityManifest {
+                .init(provider: .controlsViewAX, pluginName: plugin, buildFingerprint: image,
+                      uiSignatureFingerprint: layout, parameters: [], approved: false, manifestFingerprint: "")
+            }
+            #expect(control.matchesPage(page(control.build, signature)))
+            #expect(!control.matchesPage(page(control.build, signature + "changed")))
+            #expect(!control.matchesPage(page(MeasuredControl.raum.build, signature)))
+            let unit: [String: Any] = ["type": "aufx", "manufacturer": "iZtp", "subtype": control.subtype,
+                                       "version": Int(control.componentVersion)]
+            let info: [String: Any] = ["CFBundleIdentifier": control.bundleID, "CFBundleVersion": version,
+                                       "AudioComponents": [unit]]
+            #expect(control.matches(info: info, digest: control.build, registeredVersion: control.componentVersion))
+            #expect(!control.matches(info: info, digest: "other", registeredVersion: control.componentVersion))
+            #expect(!control.matches(info: info, digest: control.build, registeredVersion: control.componentVersion + 1))
+        }
+    }
+
+    @Test(arguments: ["Vinyl", "Trash"])
+    func corroboratedSliderWritesAndRestores(_ plugin: String) throws {
+        let control = try #require(MeasuredControl.lookup(plugin))
+        let signature = try #require(control.signature)
+        var rows = measuredRows
+        rows[control.index] = RowFixture(label: control.label, controlRole: .slider, value: nil,
+                                         valueDescription: nil, valueSettable: true, additionalControlRole: .slider)
+        let f = makeControlsFixture(pluginName: plugin, rows: rows)
+        let b = f.builder
+        let base = 90100 + 20 * control.index
+        let slider = b.element(base + 3)
+        b.setRole(b.element(base + 5), "AXValueIndicator")
+        b.setChildren(b.element(base + 4), [1, 2, 5, 3].map { b.element(base + $0) })
+        b.setAttribute(slider, "AXMinValue", 0)
+        b.setAttribute(slider, "AXMaxValue", control.maximum)
+        b.setAttribute(slider, "AXEnabled", true)
+        func show(_ raw: Int, _ display: String) {
+            for id in [2, 3, 5] { b.setAttribute(b.element(base + id), "AXValue", raw) }
+            b.setAttribute(b.element(base + 2), "AXValueDescription", display)
+        }
+        // Supply the recorded page digest separately from the synthetic peer rows.
+        func sample() -> MeasuredControl.Sample? {
+            guard let read = ControlsViewParameterEnumerator.enumerate(
+                in: f.window, buildFingerprint: control.build, runtime: f.runtime) else { return nil }
+            let manifest = PluginCapabilityManifest(provider: .controlsViewAX, pluginName: plugin,
+                buildFingerprint: control.build, uiSignatureFingerprint: signature,
+                parameters: read.manifest.parameters, approved: false, manifestFingerprint: read.manifest.manifestFingerprint)
+            return control.sample(.init(manifest: manifest, rowObservations: read.rowObservations,
+                                        identityEvidence: read.identityEvidence), window: f.window, runtime: f.runtime)
+        }
+        let steps: [(Int, Double, String)] = plugin == "Vinyl"
+            ? [(300, 0, "+0.00"), (125, -17.5, "-17.5"), (375, 7.5, "+7.50"), (300, 0, "+0.00")]
+            : [(100, 100, "100.0"), (25, 25, "25.0"), (75, 75, "75.0"), (100, 100, "100.0")]
+        show(steps[0].0, steps[0].2)
+        for (position, value, display) in steps.dropFirst() {
+            let before = try #require(sample())
+            #expect(before.permits(before.parameter))
+            let result = control.apply(before, value: value, current: { true }, set: { receiver, raw in
+                guard CFEqual(receiver, slider), raw == position else { return false }
+                show(raw, display)
+                return true
+            }, read: sample)
+            #expect(result == .verified(attempted: true))
+        }
+        show(steps[0].0, steps[1].2)
+        #expect(sample() == nil)
+    }
+
+    @Test func verifiedBatchRetainsTheExactInverse() throws {
+        for (plugin, unit, prior, next) in [("Vinyl", "dB", -0.1, 7.5), ("Trash", "%", 29.0, 75.0)] {
+            let control = try #require(MeasuredControl.lookup(plugin))
+            let ref = control.prefix + "bound"
+            let row: [String: Any] = ["param": ref, "unit": unit, "value": next, "expected_before": prior]
+            let change = try #require(OSCChannel.measuredChange(row, control: control))
+            #expect(change.expected == prior && change.value == next)
+            #expect(OSCChannel.measuredChange(row, control: .raum) == nil)
+            let invalid = row.merging(["value": 7.55]) { _, new in new }
+            #expect(OSCChannel.measuredChange(invalid, control: control) == nil)
+            let result = ChannelResult.success(HonestContract.encodeV2StateA(extras: [
+                "param": ref, "before": prior, "observed": next, "unit": unit, "write_attempted": true,
+                "target_identity": ["insert": 1], "build_fingerprint": control.build,
+                "build_evidence": control.mappedBuildEvidence,
+            ]))
+            let receipt = try #require(OSCChannel.measuredReceipt(result, control: control, ref: ref, value: next))
+            #expect(OSCChannel.measuredValue(receipt.item.before, control: control) == prior)
+            #expect(OSCChannel.measuredValue(receipt.item.after, control: control) == next)
+        }
+    }
+}
+
 @Suite("Raum 1.3.7 Controls Mix")
 struct RaumMixTests {
     private func fixture(rows: [RowFixture] = measuredRows) -> ControlsFixture {
@@ -1439,11 +1594,11 @@ struct RaumMixTests {
         return f
     }
 
-    private func sample(_ f: ControlsFixture, build: String = RaumMix.build) -> RaumMix.Sample? {
+    private func sample(_ f: ControlsFixture, build: String = MeasuredControl.raum.build) -> MeasuredControl.Sample? {
         guard let result = ControlsViewParameterEnumerator.enumerate(
             in: f.window, buildFingerprint: build, runtime: f.runtime
         ) else { return nil }
-        return RaumMix.sample(result, window: f.window, runtime: f.runtime)
+        return MeasuredControl.raum.sample(result, window: f.window, runtime: f.runtime)
     }
 
     @Test func missingPeerValuesAreReportedWithoutLosingTheMixBinding() throws {
@@ -1456,7 +1611,7 @@ struct RaumMixTests {
         let partial = try #require(sample(f))
         #expect(partial.parameter == before.parameter)
         #expect(partial.unreadPeerRows == [0, 1])
-        let checked = RaumMix.apply(before, percent: 50, current: { true },
+        let checked = MeasuredControl.raum.apply(before, value: 50, current: { true },
                                     set: { _, _ in nil }, read: { partial })
         #expect(checked == .verified(attempted: false))
         f.builder.removeAttribute(f.builder.element(90243), "AXValue")
@@ -1464,37 +1619,75 @@ struct RaumMixTests {
     }
 
     @Test func ordinaryParameterListsStayOnOSC() {
-        #expect(!OSCChannel.usesRaumMix([["param": "Mix", "value": 80]]))
-        #expect(OSCChannel.usesRaumMix([["param": "Mix"], ["param": "mix@bound"]]))
+        #expect(!OSCChannel.usesMeasuredControl([["param": "Mix", "value": 80]]))
+        #expect(OSCChannel.usesMeasuredControl([["param": "Mix"], ["param": "mix@bound"]]))
     }
 
     @Test func batchCarriesVerifiedBeforeAndRejectsMissingReadback() throws {
         let ref = "mix@bound"
         let request: [String: Any] = ["param": ref, "unit": "%", "value": 80, "expected_before": 50]
-        let change = try #require(OSCChannel.raumChange(request))
+        let change = try #require(OSCChannel.measuredChange(request, control: .raum))
         #expect(change.expected == 50)
-        #expect(OSCChannel.raumChange(request.merging(["value": 65]) { _, new in new }) == nil)
+        #expect(OSCChannel.measuredChange(request.merging(["value": 65]) { _, new in new }, control: .raum) == nil)
         let result = ChannelResult.success(HonestContract.encodeV2StateA(extras: [
             "param": ref, "before": 50, "observed": 80, "write_attempted": true,
             "unread_peer_rows": [1],
-            "target_identity": ["insert": 2], "unit": "%", "build_fingerprint": RaumMix.build,
-            "build_evidence": RaumMix.mappedBuildEvidence,
+            "target_identity": ["insert": 2], "unit": "%", "build_fingerprint": MeasuredControl.raum.build,
+            "build_evidence": MeasuredControl.raum.mappedBuildEvidence,
         ]))
-        let receipt = try #require(OSCChannel.raumReceipt(result, ref: ref, value: 80))
+        let receipt = try #require(OSCChannel.measuredReceipt(result, control: .raum, ref: ref, value: 80))
         #expect(receipt.unread == [1])
         #expect(receipt.item.before.holds(0.5, "50.0 %"))
         #expect(receipt.item.after.holds(0.8, "80.0 %"))
-        #expect(OSCChannel.raumReceipt(.error(result.message), ref: ref, value: 80) == nil)
-        #expect(OSCChannel.raumReceipt(result, ref: "other", value: 80) == nil)
+        #expect(OSCChannel.measuredReceipt(.error(result.message), control: .raum, ref: ref, value: 80) == nil)
+        #expect(OSCChannel.measuredReceipt(result, control: .raum, ref: "other", value: 80) == nil)
+    }
+
+    @Test func unrelatedManifestPreservesPendingInverse() throws {
+        let b = fixture().builder, binding = MeasuredControl.Binding()
+        let first = [b.element(90243)]
+        let key = try #require(binding.resolve(nil, owner: 1, signature: "first", elements: first))
+        let inverse = try #require(binding.retainForUndo(key))
+        defer { withExtendedLifetime(inverse) {} }
+        _ = binding.resolve(nil, owner: 2, signature: "other", elements: [b.element(90244)])
+        #expect(binding.resolve("rejected", owner: 2, signature: "other", elements: []) == nil)
+        #expect(binding.resolve(key, owner: 1, signature: "first", elements: first) == key)
     }
 
     @Test func sameBuildReplacementInvalidatesReference() throws {
         let b = fixture().builder
-        let binding = RaumMix.Binding()
+        let binding = MeasuredControl.Binding()
         let key = try #require(binding.resolve(nil, owner: 1, signature: "same", elements: [b.element(90243)]))
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == key)
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90244)]) == nil)
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == nil)
+    }
+
+    @Test(arguments: [" :", "\u{A0}:", "\u{FF1A}"])
+    func thePageIsKnownByTheColonOfTheLanguageAndNotByAnotherParameter(colon: String) throws {
+        var rows = measuredRows.map { row in
+            var row = row
+            row.label = row.label.replacingOccurrences(of: ":", with: colon)
+            return row
+        }
+        let mix = try #require(sample(fixture(rows: rows)))
+        #expect(mix.raw == 5000)
+        #expect(mix.permits(mix.parameter))
+        rows[10].label = "Volume" + colon
+        #expect(sample(fixture(rows: rows)) == nil)
+    }
+
+    @Test func aPinnedPageIsComparedInTheCommonFormOfItsLabels() throws {
+        let vinyl = try #require(MeasuredControl.lookup("Vinyl"))
+        func page(shown: String, common: String?) -> PluginCapabilityManifest {
+            .init(provider: .controlsViewAX, pluginName: "Vinyl", buildFingerprint: vinyl.build,
+                  uiSignatureFingerprint: shown, parameters: [], approved: false, manifestFingerprint: "m",
+                  commonSignatureFingerprint: common)
+        }
+        let pinned = try #require(vinyl.signature)
+        #expect(vinyl.matchesPage(page(shown: pinned, common: pinned)))
+        #expect(vinyl.matchesPage(page(shown: "french", common: pinned)))
+        #expect(!vinyl.matchesPage(page(shown: pinned, common: "another parameter")))
     }
 
     @Test func trailingMixLockIsADistinctPinnedLayout() throws {
@@ -1534,29 +1727,29 @@ struct RaumMixTests {
         f.builder.setAttribute(f.builder.element(90242), "AXValueDescription", "65.0 %")
         f.builder.setAttributeSettable(f.builder.element(90243), "AXValue", false)
         let result = try #require(ControlsViewParameterEnumerator.enumerate(
-            in: f.window, buildFingerprint: RaumMix.build, runtime: f.runtime))
-        #expect(RaumMix.percent(result.rowObservations) == 65)
+            in: f.window, buildFingerprint: MeasuredControl.raum.build, runtime: f.runtime))
+        #expect(MeasuredControl.raum.observedValue(result.rowObservations) == 65)
         #expect(sample(f) == nil)
     }
 
     @Test func registrationFailuresRemainDistinctAndNeverSupplyAVersion() {
-        let failures: [RaumMix.Registration] = [.missing, .ambiguous, .unreadable(-50)]
+        let failures: [MeasuredControl.Registration] = [.missing, .ambiguous, .unreadable(-50)]
         #expect(failures.allSatisfy({ $0.version == nil }))
-        let reasons = failures.compactMap(\.refusal)
+        let reasons = failures.compactMap { $0.refusal(for: .raum) }
         #expect(reasons == ["au_registration_missing", "au_registration_ambiguous",
                             "au_version_read_failed_osstatus_-50"])
-        #expect(RaumMix.Registration.found(66312).refusal == "au_registered_version_mismatch")
-        #expect(RaumMix.Registration.found(66311).refusal == nil)
-        #expect(RaumMix.Registration.found(66311).version == 66311)
+        #expect(MeasuredControl.Registration.found(66312).refusal(for: .raum) == "au_registered_version_mismatch")
+        #expect(MeasuredControl.Registration.found(66311).refusal(for: .raum) == nil)
+        #expect(MeasuredControl.Registration.found(66311).version == 66311)
     }
 
     private static let bundle = "/Library/Audio/Plug-Ins/Components/Raum.component"
-    private static let image = RaumMix.MappedFile(path: bundle + "/Contents/MacOS/Raum", device: 16777234, inode: 4242)
+    private static let image = MeasuredControl.MappedFile(path: bundle + "/Contents/MacOS/Raum", device: 16777234, inode: 4242)
 
-    private func proof(_ registration: RaumMix.Registration, mapped: [RaumMix.MappedFile]?,
-                       bundles: Int = 1) -> (Result<RaumMix.BuildProof, RaumMix.Failure>, reads: Int) {
+    private func proof(_ registration: MeasuredControl.Registration, mapped: [MeasuredControl.MappedFile]?,
+                       bundles: Int = 1) -> (Result<MeasuredControl.BuildProof, MeasuredControl.Failure>, reads: Int) {
         var reads = 0
-        let result = RaumMix.buildProof(registration: registration, owner: 77, image: Self.image,
+        let result = MeasuredControl.raum.buildProof(registration: registration, owner: 77, image: Self.image,
                                         bundlePath: Self.bundle,
                                         mapped: { _ in reads += 1; return mapped }, declaringBundles: { bundles })
         return (result, reads)
@@ -1565,7 +1758,7 @@ struct RaumMixTests {
     @Test func registryAnswerKeepsTodaysProofAndNeverReadsTheProcess() {
         let found = proof(.found(66311), mapped: nil)
         #expect(found.0 == .success(.registry) && found.reads == 0)
-        for (registration, reason) in [(RaumMix.Registration.found(66312), "au_registered_version_mismatch"),
+        for (registration, reason) in [(MeasuredControl.Registration.found(66312), "au_registered_version_mismatch"),
                                        (.ambiguous, "au_registration_ambiguous"),
                                        (.unreadable(-50), "au_version_read_failed_osstatus_-50")] {
             let refused = proof(registration, mapped: [Self.image])
@@ -1574,23 +1767,23 @@ struct RaumMixTests {
     }
 
     @Test func missingRegistryIsDecidedByTheMappedInstalledFile() {
-        let picture = RaumMix.MappedFile(path: Self.bundle + "/Contents/Resources/back.png", device: 16777234, inode: 5)
+        let picture = MeasuredControl.MappedFile(path: Self.bundle + "/Contents/Resources/back.png", device: 16777234, inode: 5)
         #expect(proof(.missing, mapped: [Self.image, picture, .init(path: "/usr/lib/libc.dylib", device: 1, inode: 2)]).0
                 == .success(.mappedFile))
         #expect(proof(.missing, mapped: [picture]).0
                 == .failure(.init(reason: "au_registration_missing_and_mapped_file_nothing_mapped")))
-        #expect(RaumMix.BuildProof.mappedFile.evidence == RaumMix.mappedBuildEvidence)
+        #expect(MeasuredControl.BuildProof.mappedFile.evidence(for: .raum) == MeasuredControl.raum.mappedBuildEvidence)
     }
 
     @Test func missingRegistryRefusesNamingBothWhenTheMappedFileDoesNotProve() {
         let prefix = "au_registration_missing_and_mapped_file_"
-        let replaced = RaumMix.MappedFile(path: Self.image.path, device: Self.image.device, inode: 9)
-        let wrongDevice = RaumMix.MappedFile(path: Self.image.path, device: 3, inode: Self.image.inode)
-        let elsewhere = RaumMix.MappedFile(path: Self.bundle + "/Contents/MacOS/Other",
+        let replaced = MeasuredControl.MappedFile(path: Self.image.path, device: Self.image.device, inode: 9)
+        let wrongDevice = MeasuredControl.MappedFile(path: Self.image.path, device: 3, inode: Self.image.inode)
+        let elsewhere = MeasuredControl.MappedFile(path: Self.bundle + "/Contents/MacOS/Other",
                                            device: Self.image.device, inode: Self.image.inode)
-        let outside = RaumMix.MappedFile(path: "/Users/x/Raum.component/Contents/MacOS/Raum",
+        let outside = MeasuredControl.MappedFile(path: "/Users/x/Raum.component/Contents/MacOS/Raum",
                                          device: Self.image.device, inode: Self.image.inode)
-        let cases: [(String, [RaumMix.MappedFile]?, Int)] = [
+        let cases: [(String, [MeasuredControl.MappedFile]?, Int)] = [
             ("other_inode", [replaced], 1),
             ("other_inode", [wrongDevice], 1),
             ("other_path", [elsewhere], 1),
@@ -1603,14 +1796,14 @@ struct RaumMixTests {
         for (why, mapped, bundles) in cases {
             #expect(proof(.missing, mapped: mapped, bundles: bundles).0 == .failure(.init(reason: prefix + why)))
         }
-        #expect(RaumMix.Registration.missing.refusal == "au_registration_missing")
+        #expect(MeasuredControl.Registration.missing.refusal(for: .raum) == "au_registration_missing")
     }
 
     @Test func unitHostsOfThisLogicCountAndOneUnreadableHostRefuses() {
-        let other = RaumMix.MappedFile(path: Self.image.path, device: Self.image.device, inode: 9)
-        let maps: [pid_t: [RaumMix.MappedFile]] = [1: [], 2: [Self.image], 3: [other]]
-        func files(_ hosts: [pid_t]?) -> [RaumMix.MappedFile]? {
-            RaumMix.hostedFiles(1, hosts: { _ in hosts }, read: { maps[$0] })
+        let other = MeasuredControl.MappedFile(path: Self.image.path, device: Self.image.device, inode: 9)
+        let maps: [pid_t: [MeasuredControl.MappedFile]] = [1: [], 2: [Self.image], 3: [other]]
+        func files(_ hosts: [pid_t]?) -> [MeasuredControl.MappedFile]? {
+            MeasuredControl.hostedFiles(1, hosts: { _ in hosts }, read: { maps[$0] })
         }
         #expect(proof(.missing, mapped: files([2])).0 == .success(.mappedFile))
         let prefix = "au_registration_missing_and_mapped_file_"
@@ -1619,34 +1812,34 @@ struct RaumMixTests {
         for (hosts, why) in refusals {
             #expect(proof(.missing, mapped: files(hosts)).0 == .failure(.init(reason: prefix + why)))
         }
-        #expect(RaumMix.isUnitHost("/System/Library/Frameworks/AudioToolbox.framework/XPCServices/AUHostingServiceXPC_arrow.xpc/Contents/MacOS/AUHostingServiceXPC_arrow"))
-        #expect(!RaumMix.isUnitHost("/Users/x/AUHostingServiceXPC_arrow"))
-        #expect(RaumMix.liveUnitHosts(getpid()) == [])
+        #expect(MeasuredControl.isUnitHost("/System/Library/Frameworks/AudioToolbox.framework/XPCServices/AUHostingServiceXPC_arrow.xpc/Contents/MacOS/AUHostingServiceXPC_arrow"))
+        #expect(!MeasuredControl.isUnitHost("/Users/x/AUHostingServiceXPC_arrow"))
+        #expect(MeasuredControl.liveUnitHosts(getpid()) == [])
     }
 
     @Test func liveReaderSeesItsOwnExecutableByPathDeviceAndInode() throws {
-        let files = try #require(RaumMix.liveMappedFiles(getpid()))
+        let files = try #require(MeasuredControl.liveMappedFiles(getpid()))
         let exe = try #require(Bundle.main.executablePath ?? CommandLine.arguments.first)
         var info = stat()
         #expect(stat(URL(fileURLWithPath: exe).resolvingSymlinksInPath().path, &info) == 0)
         #expect(files.contains { $0.device == UInt32(bitPattern: info.st_dev) && $0.inode == info.st_ino })
-        #expect(RaumMix.liveMappedFiles(0x7fff_fffe) == nil)
+        #expect(MeasuredControl.liveMappedFiles(0x7fff_fffe) == nil)
     }
 
     @Test func buildRequiresExactComponentAndImage() {
         let unit: [String: Any] = ["type": "aufx", "manufacturer": "-NI-", "subtype": "Ni$Q", "version": 66311]
         let info: [String: Any] = ["CFBundleIdentifier": "com.native-instruments.Raum.component",
                                    "CFBundleVersion": "1.3.7", "AudioComponents": [unit]]
-        #expect(RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: 66311))
-        #expect(!RaumMix.matches(info: info, digest: "different", registeredVersion: 66311))
-        #expect(!RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: nil))
-        #expect(!RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: 66312))
+        #expect(MeasuredControl.raum.matches(info: info, digest: MeasuredControl.raum.build, registeredVersion: 66311))
+        #expect(!MeasuredControl.raum.matches(info: info, digest: "different", registeredVersion: 66311))
+        #expect(!MeasuredControl.raum.matches(info: info, digest: MeasuredControl.raum.build, registeredVersion: nil))
+        #expect(!MeasuredControl.raum.matches(info: info, digest: MeasuredControl.raum.build, registeredVersion: 66312))
         var changed = info
         changed["CFBundleVersion"] = "1.3.8"
-        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build, registeredVersion: 66311))
+        #expect(!MeasuredControl.raum.matches(info: changed, digest: MeasuredControl.raum.build, registeredVersion: 66311))
         changed = info
         changed["AudioComponents"] = [unit, unit]
-        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build, registeredVersion: 66311))
+        #expect(!MeasuredControl.raum.matches(info: changed, digest: MeasuredControl.raum.build, registeredVersion: 66311))
     }
 
     @Test func inactiveColonLabelsRemainRefused() throws {
@@ -1656,7 +1849,7 @@ struct RaumMixTests {
         rows[3].additionalControlRole = .slider
         let f = fixture(rows: rows)
         let result = try #require(ControlsViewParameterEnumerator.enumerate(
-            in: f.window, buildFingerprint: RaumMix.build, runtime: f.runtime))
+            in: f.window, buildFingerprint: MeasuredControl.raum.build, runtime: f.runtime))
         #expect(result.rowObservations[2].classification == .refusedPlaceholderLabel)
         #expect(result.rowObservations[3].classification == .refusedPlaceholderLabel)
         #expect(result.rowObservations[3].controlRoles == ["AXSlider", "AXSlider"])
@@ -1668,7 +1861,7 @@ struct RaumMixTests {
         let original = try #require(sample(f))
         #expect(original.permits(original.parameter))
         #expect(!original.permits(original.parameter + "-stale"))
-        #expect(!original.permits(original.parameter.replacingOccurrences(of: RaumMix.build, with: "1.3.8")))
+        #expect(!original.permits(original.parameter.replacingOccurrences(of: MeasuredControl.raum.build, with: "1.3.8")))
         #expect(sample(f, build: "1.3.8") == nil)
         #expect(sample(fixture(rows: Array(measuredRows.dropLast()))) == nil)
         var duplicate = measuredRows
@@ -1676,14 +1869,14 @@ struct RaumMixTests {
         #expect(sample(fixture(rows: duplicate)) == nil)
         f.builder.setAttribute(f.builder.element(90243), "AXMaxValue", 9999)
         #expect(sample(f) == nil)
-        #expect(RaumMix.raw(percent: 50.01) == nil)
-        #expect(RaumMix.raw(percent: -1) == nil)
+        #expect(MeasuredControl.raum.raw(50.01) == nil)
+        #expect(MeasuredControl.raum.raw(-1) == nil)
     }
 
     @Test func noWriteOnLateDriftOrUnconfirmedDisplay() throws {
         let f = fixture()
         let before = try #require(sample(f))
-        let outcome = RaumMix.apply(before, percent: 80, current: { true }, set: { _, _ in nil },
+        let outcome = MeasuredControl.raum.apply(before, value: 80, current: { true }, set: { _, _ in nil },
                                     read: { Issue.record("no action was attempted"); return nil })
         #expect(outcome == .refused)
         f.builder.setAttribute(f.builder.element(90245), "AXValue", 8000)
@@ -1697,7 +1890,7 @@ struct RaumMixTests {
         let f = fixture()
         let before = try #require(sample(f))
         var calls = 0
-        let outcome = RaumMix.apply(before, percent: 50, current: { true }, set: { _, _ in
+        let outcome = MeasuredControl.raum.apply(before, value: 50, current: { true }, set: { _, _ in
             calls += 1
             return true
         }, read: { sample(f) })
@@ -1710,7 +1903,7 @@ struct RaumMixTests {
         var writes = 0
         for target in [80, 80, 50, 80, 50] {
             let before = try #require(sample(f))
-            let outcome = RaumMix.apply(before, percent: target, current: { true }, set: { element, raw in
+            let outcome = MeasuredControl.raum.apply(before, value: Double(target), current: { true }, set: { element, raw in
                 writes += 1
                 #expect(CFEqual(element, f.builder.element(90243)))
                 for id in [90242, 90243, 90245] {
@@ -1730,7 +1923,7 @@ struct RaumMixTests {
         let before = try #require(sample(f))
         for failure in ["timeout", "lost", "stale", "rejected", "unrelated"] {
             var writes = 0
-            let result = RaumMix.apply(before, percent: 80, current: { failure != "timeout" }, set: { _, _ in
+            let result = MeasuredControl.raum.apply(before, value: 80, current: { failure != "timeout" }, set: { _, _ in
                 writes += 1
                 return failure != "rejected"
             }, read: {

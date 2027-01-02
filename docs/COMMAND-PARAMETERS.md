@@ -31,6 +31,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `quantize` | `grid`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T), `value`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T) | `value` or `grid` | closed | mutating | none | none | none | never_automatic | default_install |
 | `read_chords` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `redo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
+| `region_tempo` | `confirmed`: boolean, `delete_flex_markers`: boolean, `flex`: boolean, `smart_tempo`: string | if `delete_flex_markers`: `confirmed` and `smart_tempo`; if `flex`: `confirmed`; if `smart_tempo`: `confirmed` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `rename_region` | `current_name`: string, `name`: string, `replace_existing`: boolean, `start_bar`: integer, `track`: integer | `track`; `start_bar`; `current_name`; `name` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `select_all` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `split` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
@@ -110,7 +111,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `apply_parameters_verified` | `changes`: array, `confirmed`: boolean, `idempotency_key`: string, `insert`: integer, `project_ref`, `recommendation`: object, `reset`: boolean, `target_ref`: string | `target_ref`; `idempotency_key`; `changes` or `reset` | closed | mutating | l2 | accepts_stable_target | readback_required | never_automatic | default_install |
 | `get_channel_eq_state_verified` | `insert`: integer, `plugin`: string, `plugin_id`: string, `plugin_name`: string, `project_expected_path`: string, `project_ref`, `target_ref`: string, `track`: integer | `target_ref` | closed | read_only | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `get_host_parameter_manifest` | `expected_build_fingerprint`: string, `insert`: integer, `plugin`: string, `plugin_id`: string, `plugin_name`: string, `project_ref`, `target_ref`: string, `track`: integer | `target_ref`; `expected_build_fingerprint` | closed | read_only | none | accepts_stable_target | none | never_automatic | default_install |
-| `get_inventory` | `index`, `reveal_mixer`: boolean, `track`, `track_index` | `index` or `track` or `track_index` | closed | read_only | none | none | none | never_automatic | default_install |
+| `get_inventory` | `index`, `project_ref`, `reveal_mixer`: boolean, `target_ref`, `track`, `track_index` | `index` or `track` or `track_index` or `target_ref` | closed | read_only | none | accepts_stable_target | none | never_automatic | default_install |
 | `get_param_verified` | `insert`: integer, `param`: string, `plugin`: string, `plugin_id`: string, `plugin_name`: string, `project_ref`, `target_ref`: string, `track`: integer, `unit`: string | `target_ref`; `param` | closed | read_only | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `get_parameters_verified` | `compare_to`: array, `insert`: integer, `project_ref`, `target_ref`: string | `target_ref` | closed | read_only | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `insert_verified` | `expected_name`, `insert`, `mode`, `plugin`, `plugin_id`, `plugin_name`, `project_expected_path`, `project_ref`, `slot`, `target_ref`, `track` | `track` or `target_ref`; `insert` or `slot` or `target_ref`; `plugin` or `plugin_id` or `plugin_name`; `expected_name` or `target_ref`; `mode`; `project_expected_path` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
@@ -141,12 +142,13 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `offline_edit` | `confirmed`: boolean, `destination`, `edits`: array, `mode`, `organize_plan`, `owned`, `repair_plan`, `source` | `source`; `confirmed`; `destination` or `owned`; `edits` or `mode` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `offline_read` | `midi_destination`, `midi_region`, `path` | `path`; if `midi_destination`: `midi_region`; if `midi_region`: `midi_destination` | closed | read_only | none | none | none | never_automatic | default_install |
 | `open` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
-| `organize_plan` | `order`, `overrides`, `path`, `snapshot_id`: string, `stack_type`, `steps` | `snapshot_id` or `path` | closed | read_only | none | none | none | never_automatic | default_install |
+| `organize_plan` | `capture_current`: boolean, `detail`: string (changes), `exclude`, `group_colors`, `group_order`, `order`, `overrides`, `path`, `snapshot_id`: string, `stack_type`, `steps` | `snapshot_id` or `path` or `capture_current` | closed | read_only | none | none | none | never_automatic | default_install |
 | `plan_session_repair` | `allow_create_aux`, `allow_replace_send`, `allow_stack_membership_change`, `digest`, `names`, `on_ambiguity`, `plan_id`, `policy`, `snapshot_id` | `plan_id` or `snapshot_id` and `policy` | closed | read_only | none | none | none | never_automatic | default_install |
 | `quit` | `confirmed`: boolean, `saving`: string | none | closed | mutating | l3 | none | readback_required | never_automatic | default_install |
 | `save` | `path`: scalar, `project_ref` | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `save_as` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `set_tempo_event` | `bpm`: number, `confirmed`: boolean, `events`: array, `generation`: string, `path`: string, `position`: string | `generation`; `path`; `position`; `events`; `bpm`; `confirmed` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
+| `tempo_mode` | `confirmed`: boolean, `mode`: string (keep, adapt, automatic) | if `confirmed`: `mode`; if `mode`: `confirmed` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 
 ## `logic_system`
 
@@ -155,12 +157,13 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `clear_traces` | `confirmed`: boolean | `confirmed` | closed | read_only | l2 | none | none | never_automatic | default_install |
 | `dialog_respond` | `button`: string, `confirm`: boolean, `dialog_ref`: string, `label`: string | `dialog_ref`; `button` or `label` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `dialog_state` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
+| `doctor` | `report`: boolean | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `export_support_bundle` | `dir`: string | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `get_trace` | `trace_id`: string | `trace_id` | closed | read_only | none | none | none | never_automatic | default_install |
 | `health` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `help` | `category` | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `list_recent_traces` | `limit`: integer | none | closed | read_only | none | none | none | never_automatic | default_install |
-| `permissions` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
+| `permissions` | `request`: boolean | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `refresh_cache` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `saga_cancel` | `idempotency_key`: string | `idempotency_key` | open | mutating | none | none | readback_required | never_automatic | default_install |
 | `saga_execute` | `confirmed_plan_hash`: string, `idempotency_key`: string, `steps`: array | `idempotency_key`; `steps` | open | mutating | none | none | readback_required | never_automatic | default_install |
@@ -190,13 +193,13 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `scan_library` | `mode` | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `scan_plugin_presets` | `mode`, `plugin`, `submenuOpenDelayMs`: integer | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `select` | `index`: integer, `name`, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
-| `set_automation` | `index`: integer, `mode`: scalar (read, write, touch, latch, trim), `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `mode` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
-| `set_color_verified` | `color`: integer, `confirmed`: boolean, `expected_before`: integer, `project_ref`, `save`: boolean, `target_ref`: string | `target_ref`; `color`; `expected_before`; `confirmed`; `save` | closed | mutating | l2 | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_automation` | `index`: integer, `mode`: scalar (read, write, touch, latch), `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `mode` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_color_verified` | `color`: integer, `colors`: array, `confirmed`: boolean, `expected_before`: integer, `project_ref`, `save`: boolean, `target_ref`: string | `target_ref` and `color` and `expected_before` or `colors`; `confirmed`; `save` | closed | mutating | l2 | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_input_monitoring` | `enabled`: booleanLike, `expected_name`, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `enabled`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_instrument` | `category`, `expected_name`, `index`: integer, `path`, `preset`, `project_ref`, `target_ref` | `index` or `target_ref`; `path` or `category` and `preset`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `solo` | `enabled`: booleanLike, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `sort_verified` | `confirmed`, `criterion`: scalar (midi_channel, audio_channel, output_channel, instrument_name, track_name, used, creation_date), `expected_order`: array | `criterion`; `expected_order` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
-| `stack` | `action`: string (read, create, flatten), `indices`: array, `kind`: string (folder, summing), `stack_index`: integer | `action` | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `stack` | `action`: string (read, create, flatten, move, add, remove), `after_index`: integer, `confirmed`: boolean, `indices`: array, `kind`: string (folder, summing), `name`: string, `save`: boolean, `stack_index`: integer | `action` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_transport`
 

@@ -104,13 +104,17 @@ struct Issue957ParameterContractCensusTests {
         case .logicAudio:
             result = await AudioDispatcher.handle(command: command, params: params)
         case .logicSystem:
-            result = await SystemDispatcher.handle(
-                command: command,
-                params: params,
-                router: router,
-                cache: cache,
-                midiKeyCommandSetup: { _, _ in .checked([.init(operation: "transport.toggle_metronome", inspection: .missing)]) }
-            )
+            result = await FeatureFlags.withAdr004MutationSagaForTests(false) {
+                await SystemDispatcher.handle(
+                    command: command,
+                    params: params,
+                    router: router,
+                    cache: cache,
+                    requestAutomation: { .init(accessibility: true, automationLogicPro: true) },
+                    doctor: { SetupDoctor.deadlineReport(DoctorSnapshot(screen: "Fixture doctor response.")) },
+                    midiKeyCommandSetup: { _, _ in .checked([.init(operation: "transport.toggle_metronome", inspection: .missing)]) }
+                )
+            }
         case .logicPlugins:
             result = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: command, params: params, router: router, cache: cache,
                                                     liveTrackNames: names)
@@ -121,8 +125,23 @@ struct Issue957ParameterContractCensusTests {
         case .logicMidi:
             result = await MIDIDispatcher.handle(command: command, params: params, router: router, cache: cache)
         case .logicTracks:
-            result = await TrackDispatcher.handle(command: command, params: params, router: router, cache: cache,
-                                                  targetRegistry: targetRegistry, liveTrackNames: names)
+            var request = params
+            var registry = targetRegistry
+            if spec.id == .tracksSetColorVerified, let batch = params["colors"],
+               batch == OperationRegistry.parameterContracts[spec.id]?.params["colors"]?.sample,
+               var row = batch.arrayValue?.first?.objectValue {
+                // The batch validates every reference before it can report a missing saved binding.
+                let issued = TargetRegistry()
+                let descriptor = TargetDescriptor(trackIndex: 0, trackName: "Track 1")
+                let ref = await issued.bind(kind: .track, descriptor: descriptor, fingerprint: descriptor.fingerprint)
+                row["target_ref"] = .string(ref.rawValue)
+                request["colors"] = .array([.object(row)])
+                registry = issued
+            }
+            result = await TrackDispatcher.handle(command: command, params: request, router: router, cache: cache,
+                targetRegistry: registry, liveTrackNames: names, replaceFolder: { _, _, action, _, router in
+                    await router.route(operation: "track.stack", params: ["action": action])
+                })
         }
         var ran = false
         for channel in channels where !(await channel.executedOps.isEmpty) {
@@ -415,6 +434,23 @@ struct Issue957ParameterContractCensusTests {
         return control
     }
 
+    @Test func tempoRefusalsNameTheInvalidField() async throws {
+        let cases: [(OperationID, String, [String: Value])] = [
+            (.projectTempoMode, "mode", ["mode": .string("other"), "confirmed": .bool(true)]),
+            (.projectTempoMode, "confirmed", ["mode": .string("keep"), "confirmed": .int(1)]),
+            (.editRegionTempo, "flex", ["flex": .int(1), "confirmed": .bool(true)]),
+            (.editRegionTempo, "smart_tempo", ["smart_tempo": .int(1), "confirmed": .bool(true)]),
+            (.editRegionTempo, "confirmed", ["flex": .bool(false), "confirmed": .string("true")])
+        ]
+        for (id, key, params) in cases {
+            let spec = try #require(OperationRegistry.specs.first { $0.id == id })
+            let outcome = await Self.dispatch(spec, params)
+            #expect(Self.refused(outcome))
+            let hint = try #require(outcome.result.structuredContent?.objectValue?["hint"]?.stringValue)
+            #expect(hint.contains(key))
+        }
+    }
+
     @Test func malformedAuxFieldsAreDiagnosedBeforeMissingApproval() async throws {
         let spec = try #require(OperationRegistry.spec(tool: "logic_mixer", command: "ensure_aux_bus_verified"))
         let contract = try #require(OperationRegistry.parameterContracts[spec.id])
@@ -452,6 +488,29 @@ struct Issue957ParameterContractCensusTests {
                         continue
                     }
                     control = dependencyComplete
+                    // Mutually exclusive alternatives need separate valid controls.
+                    switch spec.id {
+                    case .editRegionTempo:
+                        if ["smart_tempo", "delete_flex_markers"].contains(key) { control.removeValue(forKey: "flex") }
+                        else {
+                            for other in ["smart_tempo", "delete_flex_markers"] { control.removeValue(forKey: other) }
+                            control["flex"] = .bool(true)
+                        }
+                    case .projectOrganizePlan:
+                        control.removeValue(forKey: key == "capture_current" ? "snapshot_id" : "capture_current")
+                    case .tracksSetColorVerified:
+                        if key == "colors" {
+                            for single in ["target_ref", "color", "expected_before"] { control.removeValue(forKey: single) }
+                        } else {
+                            control.removeValue(forKey: "colors")
+                            let single = try #require(Self.samples(contract, "target_ref+color+expected_before"))
+                            control.merge(single) { current, _ in current }
+                        }
+                    case .tracksStack:
+                        if key != "action" { control["action"] = .string("create") }
+                        else { control.removeValue(forKey: "name") }
+                    default: break
+                    }
                     if spec.id == .systemSagaExecute, control["confirmed_plan_hash"] != nil {
                         control = try Self.confirmedSagaKindControl(control)
                     }
@@ -484,16 +543,33 @@ struct Issue957ParameterContractCensusTests {
                 guard let allowed = rule.allowed, let base = Self.filling(contract, prefer: key) else { continue }
                 var control = base
                 control[key] = rule.sample
+                guard let complete = Self.satisfyingDependencies(contract, control) else {
+                    problems.append("\(spec.id.rawValue).\(key): a dependency has no sample")
+                    continue
+                }
+                control = complete
                 let controlled = await Self.dispatch(spec, control)
                 for value in allowed {
-                    var request = base
+                    var request = control
                     request[key] = .string(value)
+                    if spec.id == .tracksStack, key == "action" {
+                        switch value {
+                        case "move":
+                            request["indices"] = .array([.int(1)])
+                            request["after_index"] = .int(0)
+                            request["confirmed"] = .bool(true)
+                        case "add", "remove":
+                            request["indices"] = .array([.int(1)])
+                            request["stack_index"] = .int(0)
+                        default: break
+                        }
+                    }
                     let outcome = await Self.dispatch(spec, request)
                     if !Self.accepted(outcome) {
                         problems.append("\(spec.id.rawValue).\(key)=\(value) refused: \(Self.describe(outcome))")
                     }
                 }
-                var outside = base
+                var outside = control
                 outside[key] = .string("lpm-957-not-a-listed-value")
                 let refusedOutside = await Self.dispatch(spec, outside)
                 if !Self.attributable(control: controlled, outside: refusedOutside) {
@@ -525,7 +601,8 @@ struct Issue957ParameterContractCensusTests {
             }
             for (offset, group) in contract.required.enumerated() {
                 guard var missing = Self.filling(contract, skipping: offset) else { continue }
-                for (key, value) in full where !group.contains(key) { missing[key] = value }
+                let groupKeys = Set(group.flatMap { OperationParameterContract.keys(of: $0) })
+                for (key, value) in full where !groupKeys.contains(key) { missing[key] = value }
                 let outcome = await Self.dispatch(spec, missing)
                 if !Self.attributable(control: accepted, outside: outcome) {
                     problems.append("\(spec.id.rawValue) without \(group): \(Self.describe(outcome))")
@@ -579,7 +656,7 @@ struct Issue957ParameterContractCensusTests {
             }
             for (offset, group) in contract.required.enumerated() {
                 // A stable target reference must be issued by a target registry first; this census
-                // builds none, so that alternative is not driven here.
+                // issues nested colors references only. Top-level references have their own test.
                 for alternative in group where !OperationParameterContract.keys(of: alternative).contains("target_ref") {
                     guard let request = Self.filling(contract, choosing: (offset, alternative)) else {
                         problems.append("\(spec.id.rawValue): the alternative \(alternative) has no samples")
@@ -694,7 +771,7 @@ struct Issue957ParameterContractCensusTests {
     func anIssuedReferenceTakesAnyExpectedName() async throws {
         // #1104 review R1: expected_name was declared a string on delete, duplicate and set_instrument,
         // while a request carrying a target_ref never reads it, so the schema refused requests the
-        // server takes. The census issues no references elsewhere; here one is issued for row 0.
+        // server takes. Issue a reference for row 0 to exercise the top-level target_ref path.
         let registry = TargetRegistry()
         let snapshot = await registry.currentSnapshot
         let issued = try #require(await TrackReferenceIssuance.issue(

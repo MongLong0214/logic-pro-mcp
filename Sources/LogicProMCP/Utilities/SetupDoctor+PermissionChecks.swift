@@ -158,7 +158,7 @@ extension SetupDoctor {
             switch reason {
             case .fullDiskAccessUnavailable:
                 readable = "false"
-            case .tccQueryUnavailable:
+            case .tccQueryUnavailable, .intentionallySkipped:
                 readable = "unknown"
             default:
                 readable = "true"

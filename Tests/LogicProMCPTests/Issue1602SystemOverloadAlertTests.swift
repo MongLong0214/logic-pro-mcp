@@ -134,10 +134,33 @@ func testIssue1602EveryFamilyRefusesWithTheSameNamedReason(operation: String) th
                                     census: AXLogicProElements.dialogCensus(runtime: runtime))
     let object = try #require(overloadObject(sharedToolText(result)))
     #expect(object["blocking_alert"] as? String == "system_overload")
-    #expect(object["dialog_title"] as? String == "")
+    #expect(object["dialog_title"] as? String == english.heading)
     #expect(object["dialog_role"] as? String == (kAXSheetRole as String))
     #expect(object["dialog_buttons"] as? [String] == ["OK"])
     #expect(object["dialog_button_count"] as? Int == 1)
+}
+
+@Test func descriptionOnlySheetRefusal() throws {
+    let b = FakeAXRuntimeBuilder()
+    let app = b.element(1), window = b.element(2), sheet = b.element(3)
+    let cancel = b.element(4), ok = b.element(5)
+    b.setAttribute(app, "AXWindows", [window])
+    b.setAttribute(app, "AXMainWindow", window)
+    b.setChildren(window, [sheet])
+    b.setRole(sheet, "AXSheet")
+    b.setRole(cancel, "AXButton")
+    b.setRole(ok, "AXButton")
+    b.setAttribute(cancel, "AXTitle", "")
+    b.setAttribute(cancel, "AXDescription", "Cancel")
+    b.setAttribute(ok, "AXDescription", "OK")
+    b.setChildren(sheet, [staticText(b, 6, "Delete Manual Flex Markers?"), staticText(b, 7, "Details"), cancel, ok])
+    let runtime = b.makeLogicRuntime(appElement: app)
+    let result = DialogGate.refusal(operation: "edit.region_tempo", census: AXLogicProElements.dialogCensus(runtime: runtime))
+    let object = try #require(overloadObject(sharedToolText(result)))
+    #expect(object["dialog_title"] as? String == "Delete Manual Flex Markers?")
+    #expect(object["dialog_buttons"] as? [String] == ["Cancel", "OK"])
+    #expect(object["dialog_button_count"] as? Int == 2)
+    #expect(AXLogicProElements.titledButtons(of: sheet, runtime: runtime.ax).isEmpty)
 }
 
 @Test func testIssue1602UnrelatedDialogRefusalReportsThatDialog() throws {

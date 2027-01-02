@@ -32,7 +32,7 @@ def session(build, work=None):
     folder = private_dir(private_dir(private_dir(build / 'Host') / 'arrangement') / str(time.time_ns())); before = u._work
     try:
         if work:u._work = work
-        end = time.monotonic() + 240        # another lane's unit tests make the claim fail before anything is touched: wait for them
+        end = time.monotonic() + 1500       # another lane's unit tests make the claim fail before anything is touched: wait for them
         while True:
             try:u.one_session(build, 'arrangement', folder.name); break
             except Refuse as e:
@@ -62,9 +62,13 @@ def again(package):
     return work
 
 
-CHOOSER = '''tell application "System Events" to tell process "Logic Pro"
-  repeat with w in (every window whose name is "프로젝트 선택")
-    click (first button of w whose subrole is "AXCloseButton")
+def chooser_script():
+    """Closes the project chooser, whatever Logic's language calls it, and counts the windows that are left."""
+    row = json.loads((Path(__file__).resolve().parents[2] / 'docs/locale/ui-labels.json').read_text())['labels']['projectChooserWindowTitle']
+    names = ', '.join(json.dumps(name, ensure_ascii=False) for name in (row['canonical'], *row['variants']))
+    return f'''tell application "System Events" to tell process "Logic Pro"
+  repeat with w in (every window)
+    if name of w is in {{{names}}} then click (first button of w whose subrole is "AXCloseButton")
   end repeat
   return count windows
 end tell'''
@@ -97,7 +101,7 @@ def restart():
     pid = answered(end, 'logic_did_not_start').processIdentifier(); require(pid != old, 'same_logic'); end = time.monotonic() + 60; clear = 0
     while clear < 4:      # a fresh Logic opens its project chooser after a while: close that window, by its own button, and no other
         require(time.monotonic() < end, 'start_window_stays'); time.sleep(3)
-        left = subprocess.run(['osascript', '-e', CHOOSER], capture_output=True, text=True, timeout=30, check=True).stdout.strip(); clear = clear + 1 if left == '0' else 0
+        left = subprocess.run(['osascript', '-e', chooser_script()], capture_output=True, text=True, timeout=30, check=True).stdout.strip(); clear = clear + 1 if left == '0' else 0
     return answered(time.monotonic() + 20, 'logic_did_not_start')
 
 

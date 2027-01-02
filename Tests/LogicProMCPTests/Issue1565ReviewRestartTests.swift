@@ -99,6 +99,49 @@ struct Issue1565ReviewRestartTests {
         #expect(try Self.body(tempo)["tempo"] as? Double == 137)
     }
 
+    private final class Countdown: @unchecked Sendable {
+        private let lock = NSLock()
+        private var left: Int
+        init(_ left: Int) { self.left = left }
+        func take() -> Bool { lock.withLock { left -= 1; return left >= 0 } }
+    }
+
+    @Test("an element that is gone before its name is read asks for a new lookup; one that stays gone is refused",
+          arguments: [(1, true), (2, true), (1_000, false)])
+    func vanishedElementIsLookedUpAgain(times: Int, answers: Bool) throws {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(160_050), window = b.element(160_051), bar = b.element(160_060)
+        b.setAttribute(app, kAXMainWindowAttribute as String, window)
+        b.setRole(window, kAXWindowRole as String)
+        Self.makeBar(b, bar, role: kAXGroupRole as String, labelled: true, playing: true, tempo: 137, ids: 160_061)
+        b.setChildren(window, [bar])
+        let base = try Self.runtime(b, app: app, failing: []).ax, gone = Countdown(times)
+        let read = try #require(base.attributeValueResult)
+        let ax = AXHelpers.Runtime(axApp: base.axApp, attributeValue: base.attributeValue,
+            setAttributeValue: base.setAttributeValue, children: base.children,
+            performAction: base.performAction, childCount: base.childCount,
+            childrenResult: base.childrenResult,
+            attributeValueResult: { element, attribute in
+                if CFEqual(element, bar), attribute == kAXDescriptionAttribute as String, gone.take() {
+                    return .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                }
+                return read(element, attribute)
+            },
+            attributeValuesResult: base.attributeValuesResult)
+        let state = AccessibilityChannel.defaultGetTransportState(
+            runtime: AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax))
+        let body = try Self.body(state)
+        if answers {
+            #expect(state.isSuccess)
+            let playing = try #require(body["isPlaying"] as? Bool)
+            #expect(playing)
+        } else {
+            #expect(!state.isSuccess)
+            #expect(body["isPlaying"] == nil)
+            #expect(body["control_bar_refusal"] as? String == "candidate_description_unread:-25202")
+        }
+    }
+
     // MARK: CB-02
 
     @Test("two qualifying bars refuse as ambiguous: no legacy answer and no cache write")

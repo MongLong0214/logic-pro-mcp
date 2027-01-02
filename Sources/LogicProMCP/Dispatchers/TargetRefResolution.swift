@@ -99,6 +99,9 @@ enum TargetRefResolver {
             guard FeatureFlags.adr002TargetRef, let targetRegistry else {
                 return .failure(targetReferenceUnavailableResult(rawReference, operation: operation))
             }
+            if let rawReference, !rawReference.isEmpty, await !targetRegistry.hasIssued(.init(rawValue: rawReference)) {
+                return .failure(staleTargetReferenceResult(rawReference, operation: operation, hint: unknownReferenceHint))
+            }
             guard let rawReference,
                   !rawReference.isEmpty,
                   let binding = await targetRegistry.resolve(TargetReference(rawValue: rawReference)),
@@ -255,6 +258,10 @@ enum TargetRefResolver {
         return .success(Resolved(index: requestedIndex, reference: nil, binding: nil))
     }
 
+    /// A client that copied one character wrong was told "stale" and read the target again and again (#2080).
+    static let unknownReferenceHint = "This server has not given out this reference since it started. "
+        + "Compare it character by character with the answer it came from, or read the target again and copy the new one"
+
     static func pluginInsertFingerprint(
         descriptor: TargetDescriptor,
         insert: Int,
@@ -378,7 +385,9 @@ enum TargetRefResolver {
             .filter { $0.value.utf8.elementsEqual(expected.utf8) }
             .map(\.key)
             .sorted()
-        guard ambiguousIndices.count <= 1 else {
+        // The colour writer additionally binds the unique saved row and object
+        // UUIDs. Duplicate rechecks the retained header and sole selection at the press.
+        guard ambiguousIndices.count <= 1 || (["track.set_color_verified", "track.duplicate"].contains(operation) && binding.physicalTrack != nil) else {
             return staleLiveIdentityResult(
                 rawReference,
                 operation: operation,

@@ -1,11 +1,8 @@
 # Troubleshooting
 
-Start with:
+Ask the affected assistant to run **`logic_system doctor`**. Follow the first action and check again. If it persists, ask for `report=true` and paste the reviewed Markdown into the bug form with the action you tried and what happened.
 
-```bash
-LogicProMCP doctor
-LogicProMCP --check-permissions
-```
+If the server cannot connect, run `LogicProMCP doctor --report` in Terminal. This measures Terminal’s launch context.
 
 ## Install
 
@@ -77,7 +74,7 @@ Procedure:
 2. Keep the entries that are already granted. Remove an entry only when you know it belongs to a binary no client launches any more, such as an old Homebrew Cellar version. Never delete granted entries to start over.
 3. In **System Settings -> Privacy & Security**, make the entry for that principal effective under **Accessibility** and under **Automation** (Logic Pro and System Events; PostEvent is reported separately, so read its line too).
    - **Accessibility**: if the principal is missing, add it with **+** (Cmd-Shift-G pastes a path), then enable it.
-   - **macOS 27.3 and later**: On macOS 27.3 and later, Apple's release notes say the permission that lets an app control other apps moved to **System & App Protection Override**; the Accessibility pane is now for assistive apps, has no **+**, and may not list your principal. Make the principal's entry effective under System & App Protection Override instead. This path is not verified by the maintainers.
+   - **macOS 27.3 and later**: On macOS 27.3 and later, Apple's release notes say the permission that lets an app control other apps moved to **System & App Protection Override**; the Accessibility pane is now for assistive apps, has no **+**, and may not list your principal. Under System & App Protection Override, set the principal's entry for Logic Pro to **Always**, then quit and reopen the principal. Confirmed by one user on 27.3.1, not by the maintainers. With the entry for Logic Pro alone, Logic's export window looks empty to the server, so exporting tracks or stems stops there; it was readable once the same app was allowed to control all apps, and nothing else was changed (measured by a user on 27.3.1, #2048). That permission also covers every program the principal starts, so give it only if you need the export.
    - **Automation**: macOS has no **+** here. An entry appears only after that principal has asked for Automation once. If the entry for the named principal is listed, enable its toggles. If it is absent, nothing in System Settings can add it, and a prompt is not guaranteed: some features check consent without prompting and stop before asking. If the entry is absent and no system prompt appears, STOP. There is nothing more to do in System Settings. Report it in the issue with the diagnosis output (the principal line and the four states). LogicProMCP does not automate or answer permission prompts.
    - If the principal is the LogicProMCP binary itself, find its path locally in your own Terminal while the client is running, and prove which client started it. List processes with `ps -axww -o pid=,ppid=,comm=` (the `-ww` flag removes the width limit, so a long path is not cut). Find the row whose command ends in `/LogicProMCP`. Its second number is its parent pid: look that pid up in the first column of the same listing and confirm that the row is the affected client's own process. Only then use the `LogicProMCP` path from that row. The path is never shown in MCP output. Do not use `which LogicProMCP`: Terminal may resolve a different copy. A match alone proves nothing, because another client's server, or a copy left running in the background, can be the only one listed.
    - **Stop rule.** If the listing shows no `LogicProMCP` row, the parent pid is not the affected client's process, or the association cannot be established, or if the principal line reads a generic label (`another executable`, `another application`) or an unresolved one (`unidentified process`, or `tcc_principal` unresolved), STOP and change nothing. Share the `--check-permissions` output in the issue instead.
@@ -120,9 +117,9 @@ LogicProMCP doctor --json
 
 ### Permissions look granted but another client still fails
 
-TCC permissions belong to the server's responsible process, which depends on the launcher (see [Which process needs the permission](#which-process-needs-the-permission)). A Terminal-run doctor can pass while Claude Desktop, launchd, or another wrapper is evaluated as a different principal. Check `permissions.launch_context` (its `tcc_principal` evidence) and `permissions.tcc_cross_context` in `LogicProMCP doctor --json`, then rerun the check from the app that will actually spawn the server.
+Run `logic_system doctor` in that client. [Which process needs the permission](#which-process-needs-the-permission) explains how the launcher affects the result. An unavailable System Events check can mean that System Events is closed. A request for first-time Automation consent and a refusal require different actions.
 
-If `permissions.tcc_cross_context` is `skipped`, the live permission probes remain authoritative. The skipped `reason` tells you why the database enrichment could not answer: `full_disk_access_unavailable`, `tcc_query_unavailable`, `tcc_schema_mismatch`, or `principal_not_found`.
+When control access is already granted but key presses are refused, send the Markdown report. Users reported this on [macOS 27](https://github.com/MongLong0214/logic-pro-mcp/issues/1967). The maintainers have not reproduced it.
 
 ### Stale installed binary or helper assets
 
@@ -199,7 +196,7 @@ A verified `set_volume`, `set_pan` or `set_master_volume` was read off the contr
 
 Claude Desktop may launch two copies of one MCP configuration: one for chat and another for Code/Cowork. Separate clients can also start competing copies. The server reserves its virtual MIDI port group for one process before creating individual endpoints, so updated instances do not split CoreMIDI, MCU, Key Commands and Scripter ports between them. The other process reports that it did not acquire the virtual MIDI port group; its MIDI operations remain unavailable/degraded, while unrelated channels retain their own readiness checks.
 
-Use `logic_system health` and the client logs to identify ownership failures. Stop competing launches through their clients, then restart the intended server. A losing process keeps its refused claim until it exits: the owner's exit alone does not silently enable MIDI in the loser. OS creation failures, unreadable endpoint censuses and existing foreign/stale endpoints still refuse; a group reservation does not certify that all endpoints were created. Do not add duplicate Logic control surfaces, change permissions, delete lock files or kill CoreMIDI to work around a second launcher. An older already-running server does not participate in the new group claim, so stop old copies before evaluating ownership after an update.
+Use `logic_system health` and the client logs to identify ownership failures. After the owner exits, the next MIDI command tries to acquire the ports again. Refused commands are never queued or replayed. Checking health does not start any ports. OS creation failures, unreadable endpoint censuses and existing foreign/stale endpoints still refuse; a group reservation does not certify that all endpoints were created. Do not add duplicate Logic control surfaces, change permissions, delete lock files or kill CoreMIDI to work around a second launcher. An older already-running server does not participate in the new group claim, so stop old copies before evaluating ownership after an update.
 
 ### Virtual MIDI ports are not visible
 
@@ -240,6 +237,12 @@ Logic 12.2+ does not reliably import the legacy `.plist`. The remaining keycmd-o
 ### `get_inventory` returns State B
 
 Open the mixer and the target plugin/track surface, then retry. Do not proceed with writes when inventory is unavailable.
+
+### A Mixer plug-in is missing or its reference is stale
+
+Show the Mixer and check that the strip has a unique name. After a rename or redraw, read `logic://mixer` or `project.inspect_session` again. Use the fresh `mix_` value as `target_ref` for `get_inventory`, then add the physical `insert` for a parameter read or write. Leave out `track` and `index`.
+
+In a wide Mixer, Logic may report only “audio plug-in” until it has drawn the strip once (LB-204). Scroll the strip into view (for outputs, View → Scroll To → Outputs), then read the inventory again. A previously drawn strip may keep its names offscreen. The command does not scroll the Mixer or infer a plug-in from a generic label.
 
 ### `insert_verified` fails with slot errors
 

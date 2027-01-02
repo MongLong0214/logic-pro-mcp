@@ -26,6 +26,7 @@ extension AccessibilityChannel {
         let path: String?
         let rawDocument: String?
         let name: String
+        var unsavedChanges: Bool? = nil
         func owns(_ candidate: AXUIElement) -> Bool { CFEqual(window, candidate) }
         func sameWindow(as other: RailDocument) -> Bool { owns(other.window) }
     }
@@ -158,7 +159,9 @@ extension AccessibilityChannel {
         }
         let label = name.isEmpty ? path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } : name
         guard let label else { return (states, false, nil, false) }
-        return (states, false, RailDocument(window: window, path: path, rawDocument: document, name: label), false)
+        let rail = RailDocument(window: window, path: path, rawDocument: document, name: label,
+            unsavedChanges: unsavedChanges(in: window, runtime: runtime))
+        return (states, false, rail, false)
     }
 
     /// Read the one direct physical Hide checkbox, never an aggregate/name/ordinal join.
@@ -2824,8 +2827,10 @@ extension AccessibilityChannel {
         // During a presentation change Logic can briefly omit AXFocusedUIElement.
         // Classify the next reading before testing for persistent unnamed Tracks focus.
         // It is one reading, however late: on a busy Mac the first alone can take longer than any limit set here.
+        guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
         var selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
-        if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped {
+        if selectionFocus == .unreadable(.focusedElement) {
+            guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
             try? await Task.sleep(for: .milliseconds(20))
             guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
             if OperationTraceContext.current?.deadline.map({ ContinuousClock.now < $0 }) ?? true {
@@ -2858,9 +2863,15 @@ extension AccessibilityChannel {
             // help. Keep legacy error-string path for ChannelResult.error so
             // existing callers that look at .isSuccess still see a failure,
             // but encode the structured envelope.
+            var covered = false
+            if let window = AXLogicProElements.mainWindow(runtime: runtime) {
+                if case .read = AXLogicProElements.allTrackHeadersRead(in: window, runtime: runtime) {} else {
+                    covered = UndrawnTrackList.isHiddenByMixer(in: window, runtime: runtime)
+                }
+            }
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "Track at index \(index) not found",
+                hint: covered ? UndrawnTrackList.hint : "Track at index \(index) not found",
                 extras: ["requested": index]
             ))
         }
@@ -4602,7 +4613,19 @@ extension AccessibilityChannel {
             return .unreadable(.appRoot)
         }
         switch projectFocus(app, runtime: runtime, target: target, allowEmptyProjectFocus: allowEmptyProjectFocus) {
-        case .element(let element): return readLogicKeyboardFocus(of: element, runtime: runtime)
+        case .element(let element):
+            let focus = readLogicKeyboardFocus(of: element, runtime: runtime)
+            if case .textEditing(let role, _) = focus, let witness = SessionPopulationObservation.EditingFocus.current {
+                // Logic's editor of a name is a text field inside the name's own text field. The place is what holds both.
+                var place: AXUIElement? = AXHelpers.getAttribute(element, kAXParentAttribute as String, runtime: runtime.ax)
+                var placeRole = place.flatMap { AXHelpers.getRole($0, runtime: runtime.ax) }
+                if placeRole == kAXTextFieldRole as String, let name = place {
+                    place = AXHelpers.getAttribute(name, kAXParentAttribute as String, runtime: runtime.ax)
+                    placeRole = place.flatMap { AXHelpers.getRole($0, runtime: runtime.ax) }
+                }
+                witness.record(role: role, parent: placeRole)
+            }
+            return focus
         case .absent: return .noFocus
         case .missing: return .unreadable(.focusedElement)
         case .failed(let error):
@@ -5061,7 +5084,33 @@ extension AccessibilityChannel {
     /// directly under the header group) or an unreadable link keeps the refusal, so no editor with
     /// text to lose is ever left. The Tracks group is the first AXGroup above the header group,
     /// found by structure; no label is read. True only once the focus reads as no text editor.
+    /// An empty search field is left the same way, to the Tracks area (`focusedEmptySearchField`).
     static func leaveUnchangedNameField(runtime: AXLogicProElements.Runtime) -> Bool {
+        if let (app, row) = focusedUnchangedNameField(runtime: runtime) {
+            return focusTracksGroup(above: row, app: app, runtime: runtime)
+        }
+        guard focusedEmptySearchField(runtime: runtime) != nil, focusTracksArea(runtime) != nil else { return false }
+        return readLogicKeyboardFocus(runtime: runtime) == .notTextEditing
+    }
+
+    /// The focused element when it is a search field in which nothing is typed. Logic 13 opens a project shown with
+    /// its Browser with the focus in the Browser's search field. Known by its subrole, never by a label: an
+    /// AXTextField whose AXSubrole is AXSearchField (the Library's, ko-KR census of 2026-09-21), whose AXValue reads
+    /// as an empty string. An unread value or any text keeps it an editor.
+    static func focusedEmptySearchField(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
+        guard let app = AXLogicProElements.appRoot(runtime: runtime),
+              let field: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+              AXHelpers.getRole(field, runtime: runtime.ax) == kAXTextFieldRole as String,
+              AXHelpers.getAttribute(field, kAXSubroleAttribute, runtime: runtime.ax) as String? == kAXSearchFieldSubrole as String,
+              let value = AXHelpers.getValue(field, runtime: runtime.ax) as? String, value.isEmpty
+        else { return nil }
+        return field
+    }
+
+    /// Whether the focus is in a track's name field in which nothing was typed: one click on a name puts it there.
+    static func focusedUnchangedNameField(
+        runtime: AXLogicProElements.Runtime
+    ) -> (app: AXUIElement, row: AXUIElement)? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime),
               let field: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
               AXHelpers.getRole(field, runtime: runtime.ax) == kAXTextFieldRole as String,
@@ -5072,8 +5121,8 @@ extension AccessibilityChannel {
               committed.precomposedStringWithCanonicalMapping == value.precomposedStringWithCanonicalMapping,
               let row: AXUIElement = AXHelpers.getAttribute(name, kAXParentAttribute, runtime: runtime.ax),
               AXHelpers.getRole(row, runtime: runtime.ax) == kAXLayoutItemRole as String
-        else { return false }
-        return focusTracksGroup(above: row, app: app, runtime: runtime)
+        else { return nil }
+        return (app, row)
     }
 
     /// The second AXGroup above a header row. A successful AXFocused write alone
@@ -5546,7 +5595,11 @@ extension AccessibilityChannel {
             projectPath = path
         }
         // Retain all peers, including tracks outside the stack. A collapsed
-        // subtree would hide possible recipients of a multi-rename.
+        // subtree would hide possible recipients of a multi-rename. Not when this request
+        // has just made the target the only selected strip of the Mixer (LB-174): then no
+        // hidden member is selected, and the answer says that they were not compared.
+        let selectedAlone = ControlSelection.pressedTrack == index
+        var hiddenMembers = false
         var peers: [(AXUIElement, String)] = []
         if parent {
             guard case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) else {
@@ -5554,10 +5607,11 @@ extension AccessibilityChannel {
             }
             for row in rows {
                 let state = AXValueExtractors.extractTrackStackState(from: row, runtime: runtime.ax)
-                guard state.isStackHeader == false || state.collapsed == false,
+                guard state.isStackHeader == false || state.collapsed == false || (selectedAlone && state.collapsed == true),
                       case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: row, runtime: runtime.ax) else {
                     return refusal("Expand stacks so every member name can be verified")
                 }
+                hiddenMembers = hiddenMembers || state.collapsed == true
                 peers.append((row, name))
             }
         }
@@ -5611,8 +5665,9 @@ extension AccessibilityChannel {
                 for (offset, row) in headers.enumerated() {
                     guard CFEqual(row, peers[offset].0) else { return false }
                     let state = AXValueExtractors.extractTrackStackState(from: row, runtime: runtime.ax)
-                    guard offset == position ? state.collapsed == false :
-                        (state.isStackHeader == false || state.collapsed == false) else { return false }
+                    guard offset == position ? (state.collapsed == false || (selectedAlone && state.collapsed == true)) :
+                        (state.isStackHeader == false || state.collapsed == false || (selectedAlone && state.collapsed == true))
+                    else { return false }
                     if offset == position { continue }
                     guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: row, runtime: runtime.ax),
                           name.utf8.elementsEqual(peers[offset].1.utf8) else { return false }
@@ -5762,8 +5817,8 @@ extension AccessibilityChannel {
                     return true
                 })
             guard menu.isSuccess else { return refusal("Ordinary rename could not open its held name field") }
-            if ExactTrackNameAdapter.orderedBatch != nil, let heldApp {
-                _ = ReadbackPoll.until(bound: 300_000, step: 8_000, confirm: false) {
+            if parent || ExactTrackNameAdapter.orderedBatch != nil, let heldApp {
+                _ = ReadbackPoll.until(bound: parent ? 800_000 : 300_000, step: 8_000, confirm: false) {
                     guard ExactTrackNameAdapter.operationPermitted() else { return true }
                     guard let editor: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
                           AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole as String,
@@ -5928,7 +5983,7 @@ extension AccessibilityChannel {
                     return .success(HonestContract.encodeStateA(extras: [
                         "before": before, "observed": finalName, "via": via, "write_attempted": true,
                         "track_index": physical?.currentIndex() ?? index,
-                    ]))
+                    ].merging(hiddenMembers ? ["hidden_members_compared": false] : [:]) { old, _ in old }))
                 }
                 // The setter can also leave a pending edit. Refuse before Return
                 // when the member names or selection changed under that preview.
@@ -6399,6 +6454,16 @@ extension AccessibilityChannel {
             }
         }
 
+        // #883: a New Track sheet seen after the menu press is this operation's own only when the
+        // complete preflight read saw no sheet before it. Anything else might be a sheet somebody
+        // else raised, and the give-up path must not dismiss that.
+        let newTrackSheetIsOwned = reconcileOutcome.modalObservationIsComplete
+            && !kindIsSheetShaped(reconcileOutcome.kind)
+
+        if expectedTrackType == .drummer && !newTrackSheetIsOwned {
+            return .error(HonestContract.encodeStateC(error: .unsupportedState, hint: "Cannot establish New Track sheet ownership."))
+        }
+
         // RAISE THE WINDOW THIS OPERATION ALREADY RESOLVED, before driving the menu.
         //
         // Logic's Track menu acts on the front window, and this code resolved the arrange window
@@ -6431,6 +6496,7 @@ extension AccessibilityChannel {
         try? await Task.sleep(nanoseconds: 400_000_000)
         var dialogReconcileOutcome = await reconcileAfterMutation(
             isDeleteContext: false,
+            requireDrummer: expectedTrackType == .drummer,
             runtime: runtime,
             witnessAttempts: 1,
             witnessDelayNanoseconds: 0
@@ -6449,10 +6515,12 @@ extension AccessibilityChannel {
         if !dialogReconcileOutcome.actionAttempted {
             let extraAttempts = max(0, dialogPollAttempts - 1)
             for _ in 0..<extraAttempts {
-                guard dialogReconcileOutcome.kind == .mandatoryNewTrack else { break }
+                guard dialogReconcileOutcome.kind == .mandatoryNewTrack
+                    || (expectedTrackType == .drummer && dialogReconcileOutcome.kind == .none) else { break }
                 try? await Task.sleep(nanoseconds: dialogPollDelayNanoseconds)
                 dialogReconcileOutcome = await reconcileAfterMutation(
                     isDeleteContext: false,
+                    requireDrummer: expectedTrackType == .drummer,
                     runtime: runtime,
                     witnessAttempts: 1,
                     witnessDelayNanoseconds: 0
@@ -6465,11 +6533,15 @@ extension AccessibilityChannel {
             && dialogReconcileOutcome.modalObservationIsComplete
             ? reconcileOutcome
             : dialogReconcileOutcome
-        // #883: a New Track sheet seen after the menu press is this operation's own only when the
-        // complete preflight read saw no sheet before it. Anything else might be a sheet somebody
-        // else raised, and the give-up path must not dismiss that.
-        let newTrackSheetIsOwned = reconcileOutcome.modalObservationIsComplete
-            && !kindIsSheetShaped(reconcileOutcome.kind)
+        if expectedTrackType == .drummer, !dialogConfirmationAttempted,
+           dialogReconcileOutcome.kind == .mandatoryNewTrack {
+            let cleanup = await dismissOwnedNewTrackSheet(
+                runtime: runtime, observationAttempts: newTrackSheetCleanupAttempts,
+                observationDelayNanoseconds: dialogPollDelayNanoseconds)
+            return .error(HonestContract.encodeStateC(
+                error: .unsupportedState, hint: "Could not confirm the Drummer choice.",
+                extras: ["new_track_sheet_cleanup": cleanup.envelopeValue, "write_attempted": false]))
+        }
 
         return await verifyTrackCreation(
             title: menuClickedTitle,
@@ -6502,6 +6574,33 @@ extension AccessibilityChannel {
         }
     }
 
+    // A duplicate has no requested type and never uses region evidence.
+    static func newTrackType(
+        strip: AXLogicProElements.StripReading, requested: TrackType?, rowRegions: [RegionInfo]?
+    ) -> (type: TrackType, mismatch: Bool) {
+        switch strip {
+        case .type(let type):
+            return (type, requested.map { $0 != type } ?? false)
+        case .instrumentFamily where requested == .softwareInstrument && rowRegions?.isEmpty == true:
+            return (.softwareInstrument, false)
+        case .instrumentFamily where requested == .drummer && rowRegions?.count == 1:
+            // Logic 13.0.1 (2026-12-29) names the first region after its player: "Drummer - Pop Rock", "Bass Player - …".
+            // Its help names the kind first and ends with "convert to a MIDI region", so the first kind counts.
+            guard let region = rowRegions?.first, let help = region.rawHelp else { return (.unknown, false) }
+            func place(_ kind: AXLocalePolicy.LabelSet) -> String.Index? {
+                kind.labels.compactMap { help.range(of: $0, options: [.caseInsensitive])?.lowerBound }.min()
+            }
+            guard let player = place(AXLocalePolicy.regionKindDrummer),
+                  [AXLocalePolicy.regionKindMidi, AXLocalePolicy.regionKindAudio].allSatisfy({ other in
+                      place(other).map { player < $0 } ?? true
+                  }) else { return (.unknown, false) }
+            let name = region.name.components(separatedBy: " - ").first
+            return (AXLocalePolicy.trackTypeDrummer.matches(name, mode: .exact) ? .drummer : .unknown, false)
+        default:
+            return (.unknown, false)
+        }
+    }
+
     private static func verifyTrackCreation(
         title: String,
         pressRefusal: String?,
@@ -6523,6 +6622,7 @@ extension AccessibilityChannel {
             "track_count_before": beforeCount ?? NSNull(),
             "requested_delta": 1,
             "requested_track_type": expectedTrackType.rawValue,
+            "type_verified": false,
             "dialog_confirmation_attempted": dialogConfirmationAttempted,
             "verification_source": "track_count_delta"
         ]
@@ -6551,6 +6651,7 @@ extension AccessibilityChannel {
         // observations (`deletionCleanObservationStreakIsSettled`) instead of
         // certifying State A off attempt 0 alone.
         var consecutiveCleanIncreasedObservations = 0
+        var lookedAgainForRegion = false
         for attempt in 0..<4 {
             let currentTracks = observedTrackStates(in: arrangeWindow, runtime: runtime)
             let currentCount = currentTracks?.count
@@ -6563,7 +6664,7 @@ extension AccessibilityChannel {
             )
             lastModal = modal
             let countIncreased = beforeTracks.map { before in
-                currentTracks.map { $0.count > before.count } ?? false
+                currentTracks.map { $0.count == before.count + 1 } ?? false
             } ?? false
             let settledClean = deletionModalObservationIsSettledClean(
                 modal,
@@ -6627,20 +6728,39 @@ extension AccessibilityChannel {
                             expectedName: observedTrack.name, runtime: runtime
                           )
                         : .undetermined
+                    // A generated region was there with the header every time (13.0.1); one more look
+                    // half a second later before an empty row counts as evidence.
+                    if stripReading == .instrumentFamily, expectedTrackType == .softwareInstrument,
+                       !lookedAgainForRegion, attempt < 3 {
+                        lookedAgainForRegion = true
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        continue
+                    }
+                    var rowRegions: [RegionInfo]?
+                    if stripReading == .instrumentFamily, [.softwareInstrument, .drummer].contains(expectedTrackType),
+                       case .found(let window) = arrangeWindow,
+                       case .success(let inventory) = enumerateRegionItems(
+                           runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true, in: window
+                       ), inventory.readsWholeTree, !inventory.rowsUnresolved, inventory.trackHeaderCount == currentTracks.count,
+                       inventory.regions.allSatisfy({ currentTracks.indices.contains($0.info.trackIndex) }) {
+                        rowRegions = inventory.regions.filter { $0.info.trackIndex == observedTrack.id }.map(\.info)
+                    }
+                    let reading = newTrackType(strip: stripReading, requested: expectedTrackType, rowRegions: rowRegions)
+                    merged["type_verified"] = reading.type != .unknown
+                    merged["observed_track_type"] = reading.type.rawValue
                     switch stripReading {
-                    case let .type(readType):
-                        merged["observed_track_type"] = readType.rawValue
+                    case .type:
                         merged["track_type_verification_source"] = "inspector_channel_strip"
                     case .instrumentFamily:
-                        // The strip WAS read and its answer is a family this read cannot narrow —
-                        // a drummer's strip and a software instrument's are identical. The type
-                        // stays `unknown`, and the source says which of the two unknowns this is:
-                        // a read that answered a family, not a read that did not happen.
-                        merged["observed_track_type"] = TrackType.unknown.rawValue
                         merged["track_type_verification_source"] = "inspector_channel_strip_instrument_family"
                     case .undetermined:
                         merged["observed_track_type"] = observedTrack.type.rawValue
                         merged["track_type_verification_source"] = "observed_header"
+                    }
+                    if reading.mismatch {
+                        merged["write_attempted"] = true
+                        merged["safe_to_retry"] = false
+                        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: merged))
                     }
                 }
                 return .success(HonestContract.encodeStateA(extras: merged))

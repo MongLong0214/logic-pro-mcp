@@ -72,6 +72,8 @@ enum AXHelpers {
         let helpReadsAreGuarded: Bool
         /// Injected AX fixtures have no WindowServer unless supplied by the test.
         var popupWindowsClear: @Sendable (AXUIElement) -> Bool
+        /// The cell of a table by column and row. An injected runtime has none unless the test supplies it.
+        var tableCell: @Sendable (AXUIElement, Int, Int) -> Result<AXUIElement?, AXStatusError>
         /// One Escape to the only pop-up menu of the element's process, for a menu that took AXCancel and stayed open.
         var escapePopup: @Sendable (AXUIElement) -> Void
 
@@ -95,8 +97,10 @@ enum AXHelpers {
             attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)? = nil,
             helpReadsAreGuarded: Bool = false,
             popupWindowsClear: @escaping @Sendable (AXUIElement) -> Bool = { _ in true },
-            escapePopup: @escaping @Sendable (AXUIElement) -> Void = { _ in }
+            escapePopup: @escaping @Sendable (AXUIElement) -> Void = { _ in },
+            tableCell: @escaping @Sendable (AXUIElement, Int, Int) -> Result<AXUIElement?, AXStatusError> = { _, _, _ in .success(nil) }
         ) {
+            self.tableCell = tableCell
             self.axApp = axApp
             self.attributeValue = attributeValue
             self.attributeIsSettable = attributeIsSettable
@@ -186,7 +190,8 @@ enum AXHelpers {
                 performActionResult: performActionResult, elementAtPosition: elementAtPosition,
                 attributeValuesResult: attributeValuesResult, helpReadsAreGuarded: base.helpReadsAreGuarded,
                 popupWindowsClear: { !stop() && base.popupWindowsClear($0) },
-                escapePopup: { if !stop() { base.escapePopup($0) } })
+                escapePopup: { if !stop() { base.escapePopup($0) } },
+                tableCell: { stop() ? .success(nil) : base.tableCell($0, $1, $2) })
         }
 
         static let production = Runtime(
@@ -203,6 +208,9 @@ enum AXHelpers {
                 var value: AnyObject?
                 let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
                 guard result == .success else { return nil }
+                #if DEBUG
+                LanguageTrace.read(element, attribute, value)
+                #endif
                 return value
             },
             attributeIsSettable: { element, attribute in
@@ -270,6 +278,9 @@ enum AXHelpers {
                 guard status == .success else {
                     return .failure(AXStatusError(raw: status.rawValue))
                 }
+                #if DEBUG
+                LanguageTrace.read(element, attribute, value)
+                #endif
                 return .success(value)
             },
             performActionResult: { element, action in
@@ -296,6 +307,9 @@ enum AXHelpers {
                 let status = AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &values)
                 guard status == .success else { return .failure(AXStatusError(raw: status.rawValue)) }
                 guard let values else { return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue)) }
+                #if DEBUG
+                LanguageTrace.read(element, attributes, values as [AnyObject])
+                #endif
                 return .success(values as [AnyObject])
             },
             popupWindowsClear: { owner in
@@ -308,8 +322,25 @@ enum AXHelpers {
                 var pid: pid_t = 0
                 guard AXUIElementGetPid(owner, &pid) == .success, pid > 0 else { return }
                 AccessibilityChannel.PopupWatch.escape(pid)
+            },
+            tableCell: { table, column, row in
+                var value: AnyObject?
+                let status = AXUIElementCopyParameterizedAttributeValue(
+                    table, kAXCellForColumnAndRowParameterizedAttribute as CFString, [column, row] as CFArray, &value)
+                guard status == .success else { return .failure(AXStatusError(raw: status.rawValue)) }
+                guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .success(nil) }
+                return .success((value as! AXUIElement))
             }
         )
+    }
+
+    /// The cell of a table by column and row, which needs no row element. A table without an answer has no value.
+    static func cell(
+        ofTable table: AXUIElement, column: Int, row: Int, runtime: Runtime = .production
+    ) -> Result<AXUIElement, AXStatusError> {
+        runtime.tableCell(table, column, row).flatMap {
+            $0.map(Result.success) ?? .failure(AXStatusError(raw: AXError.noValue.rawValue))
+        }
     }
 
     /// Create an AXUIElement reference for a running application by PID.
@@ -947,6 +978,94 @@ enum AXHelpers {
             }
         }
         return nil
+    }
+
+    enum LandmarkMatch { case exact, possible, foreign, none }
+
+    struct LandmarkRead {
+        var element: AXUIElement?
+        var visited = 0
+        /// Descriptions met on the way, for a refusal that has to say what was there.
+        var descriptions: [String] = []
+        /// The last element that did not answer.
+        var failure: AXStatusError?
+    }
+
+    /// Finds an area of a window by what it says of itself (track content, track rail, Mixer).
+    ///
+    /// Logic can replace elements while a program walks through its window, and an element fetched before the walk is then
+    /// dead after it (measured for the Tempo List, LB-251; presumed for the tracks of #2075). So each element is judged when it is visited, the first exact match ends the
+    /// search, and a `foreign` area is not entered: with the Mixer shown nothing walks its strips to find the tracks.
+    /// A `possible` match counts only when no exact one exists; it was held across the rest of the walk, so it is
+    /// fetched again when it no longer answers. One further search is made when elements died on the way.
+    static func landmark(
+        in root: AXUIElement, role wanted: String, maxDepth: Int, runtime: Runtime = .production,
+        judging judge: (AXUIElement, String?) -> LandmarkMatch
+    ) -> LandmarkRead {
+        let attributes = [kAXRoleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute] as [String]
+        func search(acceptingPossible: Bool) -> LandmarkRead {
+            var read = LandmarkRead(), possible: AXUIElement?
+            func visit(_ element: AXUIElement, _ depth: Int) {
+                guard read.element == nil, !walkStopped else { return }
+                let batch = runtime.attributeValuesResult == nil ? nil : getNonHelpAttributes(element, attributes, runtime: runtime)
+                func text(_ index: Int) -> String? {
+                    if let batch, case .success(let value) = batch[index] { return value as? String }
+                    let single: Result<String?, AXStatusError> = getAttributeResult(element, attributes[index], runtime: runtime)
+                    switch single {
+                    case .success(let value): return value
+                    case .failure(let error):
+                        if !error.isDefinitiveAbsence { read.failure = error }
+                        return nil
+                    }
+                }
+                let role = text(0)
+                if role == wanted, depth > 0 {
+                    read.visited += 1
+                    let description = text(1)
+                    if let description, !description.isEmpty { read.descriptions.append(description) }
+                    switch judge(element, description) {
+                    case .exact: read.element = element; return
+                    case .foreign: return
+                    case .possible:
+                        if acceptingPossible { read.element = element; return }
+                        if possible == nil { possible = element }
+                    case .none: break
+                    }
+                }
+                if let role, contentTableRoles.contains(role) { return }
+                guard depth < maxDepth else { return }
+                let children: [AXUIElement]
+                if let batch, case .success(let value) = batch[2],
+                   case .success(let projected) = projectChildrenStatus(.success, value) {
+                    children = projected
+                } else {
+                    switch childrenResult(element, runtime: runtime) {
+                    case .success(let fetched): children = fetched
+                    case .failure(let error):
+                        if !error.isDefinitiveAbsence { read.failure = error }
+                        return
+                    }
+                }
+                for child in children { visit(child, depth + 1) }
+            }
+            visit(root, 0)
+            if read.element == nil { read.element = possible }
+            if walkStopped { read.element = nil }
+            return read
+        }
+        let first = search(acceptingPossible: false)
+        if let element = first.element {
+            if answers(element, runtime: runtime) || walkStopped { return first }
+            return search(acceptingPossible: true)
+        }
+        return first.failure == nil || walkStopped ? first : search(acceptingPossible: false)
+    }
+
+    /// False only for an element that says itself that it is gone.
+    static func answers(_ element: AXUIElement, runtime: Runtime = .production) -> Bool {
+        let role: Result<String?, AXStatusError> = getAttributeResult(element, kAXRoleAttribute as String, runtime: runtime)
+        guard case .failure(let error) = role else { return true }
+        return error.raw != AXError.invalidUIElement.rawValue
     }
 
     /// One match, and how many there were. The counting form of `findDescendant`.

@@ -189,11 +189,78 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(d == original)
     }
 
+    private static let recipe = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".hermes/cache/logic-cto/impl-logic13/R11/fixture/QualFixtureR11.logicx/Alternatives/000/ProjectData")
+
+    @Test("q1688chain: delete two ordered audio tracks beyond the available inputs",
+          .enabled(if: FileManager.default.fileExists(atPath: Issue1906OfflineTrackCreateTests.recipe.path)))
+    func deleteOrderedAudio() throws {
+        var d = try LogicProjectData(bytes: Array(Data(contentsOf: Self.recipe)))
+        // The probe deletes the fixture's only region in Logic. Drop just its placement here.
+        let song = try #require(d.songContainer()).events
+        try #require(d.regions().count == 1 && d.events(of: song).count == 1)
+        d = try d.replacingPayload(of: song, with: Array(d.bytes[(song.end - 16)..<song.end]))
+        try d.deleteTrack("Inst 1")
+        try d.deleteTrack("Inst 2")
+        let groups = ["Pad", "Kick", "Lead Vox", "Bass", "Gitarre", "피아노", "Violin", "Riser", "Snare", "Take"]
+        for (i, group) in groups.enumerated() {
+            for n in stride(from: i + 1, through: 28, by: groups.count) {
+                let suffix = n <= 12 ? String(format: "_%02d.wav", n) : " \(n)"
+                try d.createTrack(.audio, after: "Audio 1", name: group + suffix)
+            }
+        }
+        let labels = (1...30).map { "Audio \($0)" }
+        for (i, label) in labels.enumerated() {
+            let vocal = i.isMultiple(of: 2)
+            try d.renameTrack(label, to: (vocal ? "Lead_Vox" : "Snare") + String(format: "_%02d.wav", i + 1))
+            try d.setTrackColour(label, i < 3 ? 81 : (vocal ? 73 : 77))
+        }
+        let plan = try OfflineOrganize.plan(d, options: .init(order: labels, steps: [.order]))
+        for op in plan.operations { try op.apply(to: &d) }
+        d = try LogicProjectData(bytes: d.bytes)
+        let rows = d.arrangeRows(try d.arrangeRun())
+        // The last row is the output's.
+        try #require(rows.dropLast().compactMap(\.label) == labels)
+        let target = try d.routedChannel("Audio 26")
+        let counts = try #require(d.records.first(where: d.isChannelCountRecord))
+        var missing = d
+        LogicProjectData.put16(&missing.bytes, counts.payload + LogicProjectData.Route.deviceInputsAt, 26)
+        let unchanged = missing.bytes
+        let refusal = Self.reason { try missing.deleteTrack("Audio 26") }
+        #expect(refusal == "track_delete Audio 26: 0 Input 26 strips")
+        #expect(missing.bytes == unchanged)
+
+        let neighbor = try d.routedChannel("Audio 25")
+        let other = try #require(d.records.first { d.isMixerRecord($0) && $0.owner == neighbor.owner })
+        var linked = d
+        linked.bytes.replaceSubrange((other.end - 32)..<(other.end - 16), with: target.own)
+        let original = linked.bytes
+        let reason = Self.reason { try linked.deleteTrack("Audio 26") }
+        #expect(reason == "track_delete Audio 26: referenced by Audio 25")
+        #expect(linked.bytes == original)
+
+        for label in ["Audio 26", "Audio 25"] {
+            try d.deleteTrack(label)
+            d = try LogicProjectData(bytes: d.bytes)
+            let released = try #require(d.routedChannels().first { $0.label == label })
+            #expect(!released.inUse && released.own.allSatisfy { $0 == 0 })
+            #expect(d.routing(of: released).input == "none")
+            let strip = try #require(d.records.first { d.isMixerRecord($0) && $0.owner == released.owner })
+            #expect(LogicProjectData.u16(d.bytes, strip.payload + 94) == 0xffff)
+        }
+        #expect(try d.arrangeRows(d.arrangeRun()).map(\.objectID) == rows.filter {
+            $0.label != "Audio 26" && $0.label != "Audio 25"
+        }.map(\.objectID))
+        try d.createTrackStack(name: "Old Folder", members: ["Audio 27", "Audio 28"])
+        try d.createTrackStack(name: "Return", members: ["Audio 29", "Audio 30"], summing: true)
+        try d.renameTrack("Audio 7", to: "Take 907")
+    }
+
     @Test func externalMIDIDeviceAndChannelSurviveReparse() throws {
         var examples = [Self.addProjectBytes(midi: true)]
         let home = FileManager.default.homeDirectoryForCurrentUser
-        for path in ["astra/donors-1906/unedited.logicx", "impl-logic13/R11/fixture/QualFixtureR11.logicx"] {
-            let file = home.appendingPathComponent(".hermes/cache/logic-cto/\(path)/Alternatives/000/ProjectData")
+        let donor = home.appendingPathComponent(".hermes/cache/logic-cto/astra/donors-1906/unedited.logicx/Alternatives/000/ProjectData")
+        for file in [donor, Self.recipe] {
             if FileManager.default.fileExists(atPath: file.path) { examples.append(Array(try Data(contentsOf: file))) }
         }
         for bytes in examples {

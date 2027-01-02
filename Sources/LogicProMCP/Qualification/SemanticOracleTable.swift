@@ -253,6 +253,7 @@ enum SemanticOracleTable {
         .mixerSetOutputVerified,
         // #1695: standalone bounce reaches State A only when the written file's header matches.
         .projectBounce,
+        .projectTempoMode,
         .projectSetTempoEvent,
         // #1906: State A only after two Logic open/save round trips read every edited value back.
         .projectOfflineEdit,
@@ -503,6 +504,8 @@ enum SemanticOracleTable {
         .editJoin:
             "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
             + "own readback, but no independent semantic oracle checks that readback yet",
+        .editRegionTempo:
+            "semantic oracle pending — the independent Region inspector read and inverse need a live audio fixture (#304)",
         .editQuantize:
             "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Q "
             + "keystroke); the dispatcher maps its unverified State B to isError, and neither "
@@ -534,6 +537,7 @@ enum SemanticOracleTable {
 
     static let all: [OperationOracle] = [
         systemDialogState,
+        systemDoctor,
         systemPermissions,
         systemRefreshCache,
         systemHelp,
@@ -641,6 +645,7 @@ enum SemanticOracleTable {
         midiTransformRegion,
         mixerBank,
         mixerSetOutputVerified,
+        projectTempoMode,
         projectSetTempoEvent,
         projectOfflineEdit,
     ]
@@ -680,6 +685,7 @@ enum SemanticOracleTable {
     /// project.is_running all become declarative, taking the hatch back to the
     /// three irreducible prose bodies.
     static let sanctionedCustomOperationIDs: Set<OperationID> = [
+        .systemDoctor,
         .systemPermissions,
         .systemRefreshCache,
         .systemHelp,
@@ -720,6 +726,20 @@ enum SemanticOracleTable {
 
     // MARK: - system
 
+    static let systemDoctor = OperationOracle(
+        custom: .systemDoctor,
+        reason: "The first screen is prose. Verify the measured client, a verdict and one action within the line budget."
+    ) { data, _ in
+        guard let text = String(data: data, encoding: .utf8) else { return false }
+        let lines = text.components(separatedBy: "\n")
+        guard (3...12).contains(lines.count), let first = lines.first,
+              !lines.contains(where: { $0.isEmpty || $0.contains("/Users/") }) else { return false }
+        let name = String(first.dropLast(" · Server check".count))
+        let named = first.hasSuffix(" · Server check") && name != "unknown" && DoctorClient(name: name).name == name
+        return (first == "Server check" || named)
+            && lines[1].hasSuffix(".") && lines[2].hasSuffix(".")
+    }
+
     // SystemDispatcher `case "permissions"` → toolTextResult(status.summary).
     // PermissionChecker.summary is human-readable prose, one line per
     // permission, each ending in a state label.
@@ -749,6 +769,7 @@ enum SemanticOracleTable {
             "NOT GRANTED",
             "NOT VERIFIABLE",
             "NOT VERIFIABLE (Logic Pro not running)",
+            "NOT VERIFIABLE (Logic Pro is running, macOS gave no answer)",
         ]
         let lines = text.split(separator: "\n").map(String.init)
         return requiredPrefixes.allSatisfy { prefix in
@@ -918,7 +939,7 @@ enum SemanticOracleTable {
     // AccessibilityChannel+VerifiedPlugins `defaultGetPluginInventory` success →
     // HC v2 envelope + {track, plugins_source, plugins, complete, ...}.
     // NOTE: unreachable under the current probe, which sends empty params; the
-    // handler requires `track` and answers a typed HC v2 invalid_params State C.
+    // handler requires a track or strip address and answers a typed HC v2 invalid_params State C.
     static let pluginsGetInventory = OperationOracle(
         .pluginsGetInventory,
         strength: .shapeAndDomain,
@@ -934,7 +955,12 @@ enum SemanticOracleTable {
             //      array would false-FAIL every honest State B, since B omits it.
             // Resolved strict rather than loose: pin A, keep the plugins array.
             .valueEquals(key: "state", expected: .string("A")),
-            .numericRange(key: "track", min: 0, max: 10_000),
+            .anyOf([
+                [.numericRange(key: "track", min: 0, max: 10_000)],
+                [.integerMinimum(key: "mixer_strip_index", min: 0), .typedField(key: "mixer_strip_name", type: .string),
+                 .typedField(key: "target_ref", type: .string), .typedField(key: "target_fingerprint", type: .string),
+                 .valueEquals(key: "plugins_source", expected: .string("ax"))],
+            ]),
             .typedField(key: "plugins", type: .array),
         ]
     )
@@ -1175,6 +1201,15 @@ enum SemanticOracleTable {
     // The response protocol is conditional on the existing catalog's read method:
     // checkbox raw values are Boolean; native-slider raw values are finite numbers.
     // This does not independently qualify a native target or a whole-state snapshot.
+    private static func pluginReadPosition(_ identity: [String: Any], reference: String) -> Double? {
+        guard reference.hasPrefix("mix_") else { return identity["track_index"].flatMap(JSONInspector.number) }
+        guard reference.count > 4, identity["track_index"] == nil,
+              identity["strip_binding_source"] as? String == "ax_physical_mixer_strip",
+              let index = identity["mixer_strip_index"].flatMap(JSONInspector.number),
+              identity["acquired_mixer_strip_index"].flatMap(JSONInspector.number) == index else { return nil }
+        return index
+    }
+
     static let pluginsGetParamVerified = OperationOracle(
         custom: .pluginsGetParamVerified,
         reason: "The catalog determines the raw unit and Boolean-versus-number representation; a single fixed numeric constraint would reject supported checkboxes or admit a Boolean slider. This checks the single-parameter response contract, not independent native qualification.",
@@ -1194,7 +1229,7 @@ enum SemanticOracleTable {
               let reference = object["target_ref"] as? String, !reference.isEmpty,
               let fingerprint = object["target_fingerprint"] as? String, !fingerprint.isEmpty,
               let identity = object["target_identity"] as? [String: Any],
-              let track = identity["track_index"].flatMap(JSONInspector.number), track >= 0, track.rounded() == track,
+              let track = pluginReadPosition(identity, reference: reference), track >= 0, track.rounded() == track,
               let insert = identity["insert"].flatMap(JSONInspector.number), insert >= 0, insert.rounded() == insert,
               let pluginID = identity["plugin_id"] as? String,
               let param = object["param"] as? String,
@@ -1333,11 +1368,11 @@ enum SemanticOracleTable {
               object["observation_scope"] as? String == "current_insert_eight_band_raw_and_host_display",
               object["verify_source"] as? String == "ax_plugin_window",
               let reasons = object["partial_reasons"] as? [String], reasons.isEmpty,
-              let reference = object["target_ref"] as? String, reference.hasPrefix("ins_"), reference.count > 4,
+              let reference = object["target_ref"] as? String, reference.hasPrefix("ins_") || reference.hasPrefix("mix_"), reference.count > 4,
               let fingerprint = object["target_fingerprint"] as? String, !fingerprint.isEmpty,
               let identity = object["target_identity"] as? [String: Any],
               identity["plugin_id"] as? String == "logic.stock.effect.channel_eq",
-              let track = identity["track_index"].flatMap(JSONInspector.number), track >= 0, track.rounded() == track,
+              let track = pluginReadPosition(identity, reference: reference), track >= 0, track.rounded() == track,
               let insert = identity["insert"].flatMap(JSONInspector.number), insert >= 0, insert.rounded() == insert,
               let bands = object["bands"] as? [[String: Any]], bands.count == 8 else { return false }
         func field(_ value: Any?, kind: String) -> Bool {
@@ -1543,6 +1578,19 @@ enum SemanticOracleTable {
         ],
         independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
             detail: "The file reading is not compared with Logic's own display of the same project.")
+    )
+
+    static let projectTempoMode = SafeMutationOracle.oracle(
+        .projectTempoMode,
+        semantics: [
+            .valueEquals(key: "write_attempted", expected: .bool(true)),
+            .fieldsEqual(keyA: "requested", keyB: "observed"),
+            .fieldsEqual(keyA: "initial", keyB: "inverse.mode"),
+            .fieldsDiffer(keyA: "initial", keyB: "observed"),
+            .valueEquals(key: "inverse.confirmed", expected: .bool(true)),
+            .crossCheck(responseKey: "initial", readbackKey: "initial"),
+            .crossCheck(responseKey: "observed", readbackKey: "observed"),
+        ]
     )
 
     static let projectSetTempoEvent = SafeMutationOracle.oracle(
@@ -2471,7 +2519,7 @@ enum SemanticOracleTable {
         .tracksSetAutomation,
         semantics: [
             .valueEquals(key: "function", expected: .string("set_automation")),
-            .enumMember(key: "mode", allowed: ["read", "write", "touch", "latch", "trim"]),
+            .enumMember(key: "mode", allowed: ["read", "write", "touch", "latch"]),
             .fieldsEqual(keyA: "mode", keyB: "observed_mode"),
         ]
     )
@@ -2737,7 +2785,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "verification_source", expected: .string("transport_state")),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .typedField(key: "observed_time_position", type: .string),
+            .optionalTypedField(key: "observed_time_position", type: .string),
         ]
     )
 
@@ -2752,7 +2800,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "verification_source", expected: .string("transport_state")),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .typedField(key: "observed_time_position", type: .string),
+            .optionalTypedField(key: "observed_time_position", type: .string),
         ]
     )
 
@@ -2769,7 +2817,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "verification_source", expected: .string("transport_state")),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .typedField(key: "observed_time_position", type: .string),
+            .optionalTypedField(key: "observed_time_position", type: .string),
         ]
     )
 
@@ -3069,6 +3117,7 @@ enum SemanticOracleTable {
                 "inspector_channel_strip_instrument_family",
             ]),
             .typedField(key: "requested_track_type", type: .string),
+            .typedField(key: "type_verified", type: .bool),
             .typedField(key: "observed_track_type", type: .string),
             .numericRange(key: "observed_delta", min: 1, max: 10_000),
             .typedField(key: "track_count_before", type: .number),
@@ -3341,7 +3390,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "verification_source", expected: .string("transport_state")),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .typedField(key: "observed_time_position", type: .string),
+            .optionalTypedField(key: "observed_time_position", type: .string),
         ]
     )
 

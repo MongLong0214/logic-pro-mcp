@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Under LIVE.lock, with no documents open. Repeat in en-US and ko-KR.
+"""Under LIVE.lock, with no documents open. Texts come from Apple's table for the running language.
 
 Each phase reopens the disposable R11 copy and discards its edits.
 """
 import argparse
+import functools
 import json
 import re
 import shutil
@@ -29,7 +30,26 @@ def settled_read(read, limit=3):
             time.sleep(.1)
 
 
+@functools.lru_cache(maxsize=None)
+def table(locale):
+    """Logic's own strings: a folder's strip is named with "Sub", which is "서브", "SuB" or "Inferior" elsewhere."""
+    lang = locale.replace("-", "_") if locale.startswith("zh") else locale.split("-")[0]
+    path = f"/Applications/Logic Pro.app/Contents/Frameworks/Logic.framework/Resources/{lang}.lproj/Localizable.strings"
+    return json.loads(subprocess.run(["plutil", "-convert", "json", "-o", "-", path],
+                                     check=True, capture_output=True, timeout=30).stdout)
+
+
+def region_bars(words, help_text):
+    bar = r"\s*(\d+)\s*(?:" + "|".join(re.escape(words[k]) for k in ("bars", "bar")) + r")\s*"
+    parts = words["Region starts at %@ and ends at %@"].split("%@")
+    found = re.match(bar.join(re.escape(part.strip()) for part in parts), help_text)
+    require(found, f"cannot read exact region bar range: {help_text}")
+    return [int(n) for n in found.groups()]
+
+
 def observe_legend(it, passed):
+    words = table(it.locale())
+
     def controls_for_stage():
         groups = []
         for node, _ in it.ax.walk(owned(it), 12):
@@ -37,8 +57,8 @@ def observe_legend(it, passed):
                 continue
             children = it.ax.children(node)
             if any(it.get(c, "AXRole") == "AXCheckBox" and
-                   (it.get(c, "AXDescription") or "").split("   ")[0] in
-                   ("Show/Hide Global Tracks", "글로벌 트랙 보기/가리기") for c in children):
+                   (it.get(c, "AXDescription") or "").split("   ")[0] ==
+                   words["Show/Hide Global Tracks"] for c in children):
                 groups.append(children)
         controls, = groups
         facts = [dict(role=it.get(c, "AXRole"), description=it.get(c, "AXDescription"),
@@ -66,7 +86,7 @@ def observe_legend(it, passed):
     track, = [c for c in it.ax.children(it.get(it.app(), "AXMenuBar"))
               if it.L.matches(it.get(c, "AXTitle"), "trackMenuBar")]
     hide, = [c for menu in it.ax.children(track) for c in it.ax.children(menu)
-             if it.get(c, "AXTitle") in ("Hide/Show Selected Tracks", "선택한 트랙 가리기/보기")]
+             if it.get(c, "AXTitle") == words["Hide/Show Selected Tracks"]]
     owned(it)
     require(it.get(hide, "AXEnabled") and it.read_tracks_selected() == [selected], "selection changed")
     it.ax.perform(hide, "AXPress")
@@ -239,10 +259,7 @@ def measure(it, passed, errors, summing):
         matching = [h for h in it.headers() if it.get(h, "AXDescription") == label]
         require(label and matching == [owner], f"region owner changed: {label}")
         help_text = it.get(clip, "AXHelp") or ""
-        bars = re.search(r"starts at\s+(\d+)\s+bars?\s+and ends at\s+(\d+)\s+bars?\b"
-                         r"|리전은\s*(\d+)\s*마디\s*에서 시작하여\s*(\d+)\s*마디\s*에서 끝", help_text, re.I)
-        require(bars, f"cannot read exact region bar range: {help_text}")
-        start, end = [int(n) for n in bars.groups() if n]
+        start, end = region_bars(table(it.locale()), help_text)
         require(end > start, f"invalid duration: {help_text}")
         description = it.get(clip, "AXDescription")
         it.note(region=description, owner=label, start_bar=start, duration_bars=end-start, help=help_text)
@@ -276,13 +293,6 @@ def measure(it, passed, errors, summing):
 
     initial, strips = verify("baseline", list(range(4)))
     if not summing:
-        try:
-            surface = observe_move_surface(it, initial)
-            errors["L2-anchor-move"] = "no qualified mover, observed " + json.dumps(surface, ensure_ascii=False)
-        except TimeoutError:
-            raise
-        except Exception as error:
-            errors["L2-anchor-move"] = failure(it, error)
         point = "observed-routes-and-regions"
 
         retained = []
@@ -310,11 +320,12 @@ def measure(it, passed, errors, summing):
                     expected.insert(1, folder)
                 elif extra:
                     # Logic 13.0 can leave the former folder after Master. Accept
-                    # only this exact observed strip, once, with no signal path.
+                    # only this exact observed strip, once, with no signal path. A strip left
+                    # earlier can have the same name: Korean Logic calls every new folder "서브 1".
                     require(folder["input"] is None and folder["output"] is None
                             and not folder["inserts"] and not folder["sends"] and not folder["levels"]
                             and folder["pan"] is None and folder["sliders"] == 1
-                            and all(s["name"] != folder["name"] for s in expected)
+                            and all(s["name"] != folder["name"] for s in strips)
                             and actual[-1] == folder, f"unexpected Mixer tail: {actual[-1]}, folder: {folder}")
                     expected.append(folder)
                 require(len(actual) == len(expected), f"Mixer count {len(actual)}, expected {len(expected)}")
@@ -357,8 +368,8 @@ def measure(it, passed, errors, summing):
             read_order(expected)
             verify("flattened", order)
             preservation(order.index(3), order, expanded[1], expanded=False)
-        errors["L4-owned-inverse"] = ("neither Flatten supplied a creation receipt, retained Mixer strips "
-                                      + repr([s["name"] for s in retained]))
+        # Public Flatten has no compensation receipt. The approved plan
+        # owns the inverse. This point only measures the manual round trip.
         passed.add("folder-round-trip")
         if point not in errors:
             passed.add(point)
@@ -404,6 +415,144 @@ def mixer_phase(it, phase, passed, errors):
         raise failure_in_phase
 
 
+def contents(inventory):
+    """The saved objects without their numbers. A folder that is made and dissolved numbers later channels, sequences
+    and arrangement rows anew (measured 2026-12-29); names, routes, regions and plug-ins are what must stay."""
+    from collections import Counter
+    plain = Counter()
+    def sequence(body):
+        # Sequence number and signed arrangement row.
+        return body[:8] + bytes(2) + body[10:242] + bytes(2) + body[244:]
+
+    sequences = {slot: sequence(body) for slot, body, *rest in inventory
+                 if isinstance(slot, int) and isinstance(body, bytes)}
+    channels = {k[1]: k[-1][:16] for k in inventory if k[0] == b"OCuA"}
+    for key, count in inventory.items():
+        kind, body = key[0], key[1]
+        if kind == b"OCuA":
+            key = kind, key[3].split(b"\0")[0], key[4]
+        elif kind == b"qSvE":
+            # Bind the placement to its sequence contents. The row at 20
+            # moves and the slot at 32 is local to this save.
+            slot = int.from_bytes(body[32:36], "little")
+            key = kind, body[:20] + bytes(2) + body[22:32] + bytes(4) + body[36:], sequences.get(slot)
+        elif isinstance(kind, int) and isinstance(body, bytes):
+            continue  # compared with its placement above
+        elif isinstance(kind, int):
+            key = "row", body
+        else:
+            # Sends and plug-ins keep their payload and owning channel.
+            key = kind, channels.get(body, body), *key[2:]
+        plain[key] += count
+    return plain
+
+
+def lost(before, after):
+    return list((contents(before) - contents(after)).elements())
+
+
+def named(it):
+    from measure_969_moves import observe
+    from probe_970 import project, stopped
+    with project(it, it.seed, "Named"):
+        rows, *_ = observe(it, "before-naming")
+        stopped(it)
+        it.call("tracks.stack", dict(action="create", kind="folder", indices=[0, 1], name="보컬"))
+        after, names, *_ = observe(it, "named")
+        require(names[0] == after[0]["name"] == "보컬" and after[1:] ==
+                [dict(row, depth=int(i < 2)) for i, row in enumerate(rows)], "wrong header or members")
+
+
+def membership(it):
+    from measure_969_moves import observe
+    from probe_970 import document, project, stopped
+    with project(it, it.seed, "Membership"):
+        select_mode(it, "mixerPresentationTracks")
+        rows, _, routes, inventory, _ = observe(it, "initial")
+        stopped(it)
+        it.call("tracks.stack", dict(action="create", kind="folder", indices=[0, 1], name="Room"))
+        grouped, names, *_ = observe(it, "initial-folder")
+        require(len(names) == 3 and grouped[0]["name"] == "Room", names)
+        stopped(it)
+        it.call("mixer.set_volume", dict(track=0, level_db="-6.0"))
+        it.call("tracks.mute", dict(index=0, enabled=True))
+        observe(it, "level-and-mute")
+        it.call("system.refresh_cache")
+        report, _ = it.call("project.inspect_session", dict(scope="whole_project", domains=["tracks", "color"]))
+        ref = report["tracks"]["rows"][0]["track_ref"]
+        it.call("tracks.set_color_verified", dict(target_ref=ref, expected_before=grouped[0]["color"],
+                                                color=45, confirmed=True, save=True))
+
+        def check(stage, order, count):
+            current, _, new_routes, seen, strips = observe(it, stage)
+            require(current[0]["name"] == "Room" and current[0]["color"] == 45 and
+                    decibels(strips[0]["volume"]) == -6 and it.get(it.mute_box(0), "AXValue") == 1, "header changed")
+            require(current[1:] == [dict(rows[i], depth=int(j < count)) for j, i in enumerate(order)], current)
+            require(all(new_routes.get(k) == v for k, v in routes.items()) and not lost(inventory, seen),
+                    ("lost routing or regions", lost(inventory, seen)[:4]))
+            return current[0]["row_uuid"]
+
+        previous = check("ready", range(4), 2)
+        for action, indices, order, count in (("add", [2, 1], range(4), 4), ("remove", [2, 4], [0, 2, 1, 3], 2)):
+            if action == "remove" and len(it.read_tracks()) == 1:
+                disclose(it, 0, "Room")
+                require(len(it.settle("tracks", lambda x: len(x) == 5)) == 5, "cannot see members")
+            stopped(it)
+            result, refused = it.call("tracks.stack", dict(action=action, stack_index=0, indices=indices,
+                                                          confirmed=True, save=True))
+            require(not document(it), "unsaved membership")
+            uid = check(action, order, count)
+            require(uid != previous and not refused and result.get("header_replaced") is True, "header not replaced")
+            previous = uid
+
+
+def only_folder_records(before, after, word="Sub"):
+    """A retained empty folder has a channel, object and possibly its automation sequence. The channel is saved as
+    "Sub 1" in every language, the object with the localized `word`."""
+    extra = lost(after, before)
+    channels = [k for k in extra if k[0] == b"OCuA"]
+    if len(channels) != 1:
+        return False
+    channel = channels[0]
+    uid = channel[-1][:16]
+    objects = [k for k in after if isinstance(k[0], int) and isinstance(k[1], tuple) and k[1][0] == uid]
+    if len(objects) != 1:
+        return False
+    owner, obj = objects[0]
+    kind, _, number = channel[1].decode().strip().rpartition(" ")
+    if kind != "Sub" or obj[1] != f"{word} {number}":
+        return False
+    extra.remove(channel)
+    extra.remove(("row", obj))
+    if not extra:
+        return True
+    if len(extra) != 1 or extra[0][0] != b"qSvE":
+        return False
+    event, sequence = extra[0][1:]
+    return (int.from_bytes(event[16:20], "little") == owner and sequence is not None
+            and sequence[18:19] == b"*")
+
+
+def anchor_move(it, size):
+    from measure_969_moves import observe
+    from probe_970 import data, edit, project, saved_rows, stopped
+    from probe_1688 import fixture_edits
+    source = it.seed if size == 4 else edit(it, it.seed, "Thirty", fixture_edits(saved_rows(data(it.seed)), size))
+    with project(it, source, f"Move-{size}"):
+        select_mode(it, "mixerPresentationTracks")
+        rows, names, routes, inventory, _ = observe(it, "before-move")
+        require(len(rows) == len(names) == size, names)
+        stopped(it)
+        reply, refused = it.call("tracks.stack", dict(action="move", indices=[size-1], after_index=1, confirmed=True))
+        after, live, current, seen, strips = observe(it, "after-move")
+        order = [0, 1, size-1] + list(range(2, size-1))
+        require(after == [rows[i] for i in order] and live == [names[i] for i in order], "move order")
+        require(all(current.get(k) == v for k, v in routes.items()) and not lost(inventory, seen),
+                ("routes or inventory lost", lost(inventory, seen)[:4]))
+        require(not refused and reply.get("passes") and "leftover_strips" in reply, "missing pass receipt")
+        require(not lost(seen, inventory) or only_folder_records(inventory, seen, table(it.locale())["Sub"]), "new region or send")
+
+
 def run(args, passed, errors):
     out = args.out.resolve()
     out.mkdir(parents=True)
@@ -419,12 +568,39 @@ def run(args, passed, errors):
         opened = True
         it.pinned_document = str(it.copy)
         phases = [
+            ("twins", ["twins"]),
+            ("named", ["named"]),
+            ("membership", ["membership"]),
             ("legend", ["hidden-track-legend"]),
             ("folder", ["L3-exact-folder-members", "folder-round-trip", "observed-routes-and-regions"]),
             ("summing", ["L3-one-summing-return"]),
-            ("header-menu", ["L2-anchor-move"]),
+            ("move", ["L2-anchor-move"]),
         ]
         for phase, points in phases:
+            if args.only and phase not in args.only:
+                continue
+            if phase in ("twins", "move", "named", "membership"):
+                from measure_969_moves import twins
+                it.work = out
+                it.seed = FIXTURE
+                if not it.server:
+                    it.start()
+                original_copy = it.copy
+                try:
+                    if phase != "move":
+                        {"twins": twins, "named": named, "membership": membership}[phase](it)
+                    else:
+                        for size in (4, 30):
+                            anchor_move(it, size)
+                    passed.add(points[0])
+                except TimeoutError:
+                    raise
+                except Exception as error:
+                    errors[points[0]] = str(error)
+                finally:
+                    it.copy = original_copy
+                    it.pinned_document = str(it.copy)
+                continue
             it.held = None
             subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
             it.bring(it.L.LOGIC_BUNDLE)
@@ -434,10 +610,6 @@ def run(args, passed, errors):
             try:
                 if phase == "legend":
                     observe_legend(it, passed)
-                elif phase == "header-menu":
-                    with it.mixer_for_read():
-                        detail = observe_header_menu(it)
-                    errors[points[0]] = errors.get(points[0], "no qualified mover") + "; " + detail
                 else:
                     if not it.server:
                         it.start()
@@ -481,8 +653,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--only", nargs="+", choices=("twins", "named", "membership", "legend", "folder", "summing", "move"))
     args = parser.parse_args()
-    points = ("hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "L4-owned-inverse", "folder-round-trip",
+    points = ("twins", "named", "membership", "hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "folder-round-trip",
               "observed-routes-and-regions", "L3-one-summing-return", "cleanup")
     passed, errors = set(), {}
 
@@ -496,17 +669,18 @@ def main():
     try:
         run(args, passed, errors)
     except Exception as error:
+        if args.only:
+            errors["run"] = str(error)
+            points += ("run",)
         if len(passed) == len(points):
             passed.discard("cleanup")
         reason = " ".join(f"{type(error).__name__} {error}".split())
     finally:
         signal.alarm(0)
-    blocked = {"L2-anchor-move": "native capability observations incomplete, no qualified mover",
-               "L4-owned-inverse": "blocked, folder round trip is not caller-owned compensation"}
+    if args.only:
+        points = [p for p in points if p in passed or p in errors]
     for point in points:
-        reason_seen = errors.get(point, blocked.get(point, reason))
-        if point == "L2-anchor-move":
-            reason_seen += ". For an exact track order in a closed project copy, use offline_edit (mode organize)."
+        reason_seen = errors.get(point, reason)
         reason_seen = " ".join(reason_seen.splitlines())
         print(f"PASS {point}" if point in passed else f"FAIL {point} {reason_seen}")
     print(f"RESULT {len(passed)}/{len(points)}")

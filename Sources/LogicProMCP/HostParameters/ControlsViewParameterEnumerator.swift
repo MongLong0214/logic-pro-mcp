@@ -112,6 +112,8 @@ enum ControlsViewParameterEnumerator {
         // The generic classifier still refuses ambiguous controls.
         let controlValues: [ObservedRawValue?]
         let cellCount: Int
+
+        var commonLabel: String? { observedLabel.map(ParameterLabel.common) }
     }
 
     struct Result: Equatable, Sendable {
@@ -316,7 +318,11 @@ enum ControlsViewParameterEnumerator {
             // A newly observed layout needs explicit human approval before the
             // existing gate can expose it to a host-verified write path.
             approved: false,
-            manifestFingerprint: manifestFingerprint
+            manifestFingerprint: manifestFingerprint,
+            commonSignatureFingerprint: fingerprint(UISignature(orderedRows: rowSignatures.map {
+                RowSignature(label: $0.label.map(ParameterLabel.common), controlRoles: $0.controlRoles,
+                             refusalState: $0.refusalState)
+            }))
         )
         return Result(
             manifest: manifest,
@@ -419,7 +425,7 @@ enum ControlsViewParameterEnumerator {
             guard let contents = cellContents(in: cell, runtime: runtime) else {
                 return nil
             }
-            let cellLabels = contents.labels
+            let cellLabels = contents.labels.map(ParameterLabel.canonical)
             let cellControls = contents.controls
             labelValues.append(contentsOf: cellLabels)
             labelElements.append(contentsOf: contents.labelElements)
@@ -736,7 +742,7 @@ enum ControlsViewParameterEnumerator {
         // colon; the actual name is still read from a direct AXStaticText.
         let pluginCandidates = staticTextValues.filter { value in
             guard let label = trimmed(value) else { return false }
-            return label != trackLabel && !label.hasSuffix(":")
+            return label != trackLabel && !ParameterLabel.endsInColon(label)
         }
         guard pluginCandidates.count == 1, let pluginName = pluginCandidates.first,
               exactPluginName.map({ pluginName.utf8.elementsEqual($0.utf8) }) ?? true else {
@@ -782,8 +788,7 @@ enum ControlsViewParameterEnumerator {
     }
 
     private static func colonStrippedParameterName(_ label: String) -> String {
-        guard label.hasSuffix(":") else { return label }
-        return String(label.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        ParameterLabel.endsInColon(label) ? ParameterLabel.name(label) : label
     }
 
     /// A role is a required part of every structural scan in this enumerator.

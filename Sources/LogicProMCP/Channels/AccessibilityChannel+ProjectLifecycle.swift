@@ -60,6 +60,13 @@ extension AccessibilityChannel {
         }
     }
 
+    static func unsavedChanges(in window: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool? {
+        guard let close: AXUIElement = AXHelpers.getAttribute(
+            window, kAXCloseButtonAttribute as String, runtime: runtime.ax
+        ) else { return nil }
+        return AXHelpers.getAttribute(close, kAXEditedAttribute as String, runtime: runtime.ax)
+    }
+
     /// Every open project from one pass over Logic's windows, or nil when any window did not read.
     static func readOpenProjects(runtime: AXLogicProElements.Runtime) -> OpenProjects? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
@@ -89,8 +96,7 @@ extension AccessibilityChannel {
                 continue
             }
             guard let path = projectPath(document) else { return nil }
-            let closeButton: AXUIElement? = AXHelpers.getAttribute(window, kAXCloseButtonAttribute as String, runtime: runtime.ax)
-            let unsaved: Bool? = closeButton.flatMap { AXHelpers.getAttribute($0, kAXEditedAttribute as String, runtime: runtime.ax) }
+            let unsaved = unsavedChanges(in: window, runtime: runtime)
             if let known = found.projects.firstIndex(where: { AppleScriptChannel.projectPathsMatch($0.path, path) }) {
                 if unsaved == true || found.projects[known].unsaved == nil { found.projects[known].unsaved = unsaved }
             } else {

@@ -5,6 +5,8 @@ The lock path is pointed at a temporary directory through LPM_LIVE_LOCK, never t
 Each test names the mutation of exclusive.py it kills.
 """
 
+import fcntl
+from unittest import mock
 import json
 import os
 import socket
@@ -239,11 +241,62 @@ PS_ARGS = """\
 """
 
 
+class LogicReservation(unittest.TestCase):
+    def test_idle_only_when_open_and_unlocked(self):
+        rows = exclusive.parse_process_table(
+            "10 1 LogicProMCP\n11 1 LogicProMCP-old\n12 1 LogicProMCP-active\n"
+            "13 1 LogicProMCP-own\n14 1 Logic Pro\n15 1 A.xctest/Contents/MacOS/A")
+        path = exclusive.logic_path()
+        output = (f"p10\0\nf4\0l \0n{path}\0\nf5\0lW\0n/other\0\n"
+                  f"p11\0\nf4\0n{path}.old\0\np12\0\nf5\0lR\0n{path}\0\n")
+        with mock.patch.object(exclusive.obs, "run", return_value=dict(returncode=0, stdout=output)) as run:
+            found = exclusive.competing(rows, (13,))
+            self.assertEqual([r["pid"] for r in found], [11, 12, 15])
+            self.assertEqual(run.call_args.args[0][-2:], ["-p", "10,11,12"])
+            run.return_value = dict(returncode=0, stdout=output + f"p10\0\nf7\0l \0n{path}\0\n")
+            self.assertEqual(len(exclusive.competing(rows, (13,))), 4)
+            run.return_value = dict(returncode=1, stdout=output)
+            self.assertEqual(len(exclusive.competing(rows, (13,))), 4)
+            run.return_value = dict(returncode=0, stdout="p10\0\n")
+            self.assertEqual(len(exclusive.competing(rows, (13,))), 4)
+
+    def test_claim_closes_the_race_after_the_census(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(exclusive, "logic_path", lambda: os.path.join(root, "in-use.lock")), \
+                mock.patch.object(exclusive, "competing_now", return_value=dict(readable=True, value=[])):
+            path = os.path.join(root, "LIVE.lock")
+            with open(exclusive.logic_path(), "a+b") as server:
+                fcntl.flock(server, fcntl.LOCK_SH)
+                record = {}
+                with exclusive.claim("late", 0, record, path=path) as held:
+                    self.assertFalse(held)
+                self.assertTrue(record["release"]["released"])
+                fcntl.flock(server, fcntl.LOCK_UN)
+                with exclusive.claim("idle", 0, {}, path=path) as held:
+                    self.assertTrue(held)
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(server, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    with exclusive.reserve_logic(pipeline_pid=os.getpid()):
+                        self.assertEqual(server.read(), str(os.getpid()).encode())
+                fcntl.flock(server, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+    def test_reservation_excludes_shared_use_and_keeps_the_inode(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(exclusive, "logic_path", lambda: os.path.join(root, "in-use.lock")):
+            with open(exclusive.logic_path(), "w+b", buffering=0) as idle:
+                with exclusive.reserve_logic():
+                    self.assertEqual(idle.read(), str(os.getpid()).encode())
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(idle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                fcntl.flock(idle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                with self.assertRaises(BlockingIOError), exclusive.reserve_logic():
+                    self.fail("reserved while in use")
+
+
 class Exclusivity(unittest.TestCase):
 
     def found(self, own=()):
         rows = exclusive.parse_process_table(PS_COMM, PS_ARGS)
-        return {r["pid"]: r["kind"] for r in exclusive.competing(rows, own_pids=own)}
+        with mock.patch.object(exclusive, "idle_servers", return_value=set()):
+            return {r["pid"]: r["kind"] for r in exclusive.competing(rows, own_pids=own)}
 
     def test_servers_and_test_bundles_are_reported_with_their_pids(self):
         # Kills: the .xctest pattern dropped, or the xctest runner's arguments not consulted.
@@ -266,7 +319,8 @@ def kinds(*procs):
     """Classify (pid, executable, argv) triples the way the live process table is."""
     comm = "".join(f"{pid} 1 {exe}\n" for pid, exe, _ in procs)
     args = "".join(f"{pid} {argv}\n" for pid, _, argv in procs)
-    return {r["pid"]: r["kind"] for r in exclusive.competing(exclusive.parse_process_table(comm, args))}
+    with mock.patch.object(exclusive, "idle_servers", return_value=set()):
+        return {r["pid"]: r["kind"] for r in exclusive.competing(exclusive.parse_process_table(comm, args))}
 
 
 class BuildIsNotRun(unittest.TestCase):

@@ -8,8 +8,9 @@ enum AXValueExtractors {
     /// Returns the AXValue as a Double, or nil if unavailable.
     static func extractSliderValue(_ element: AXUIElement, runtime: AXHelpers.Runtime = .production) -> Double? {
         guard let value = AXHelpers.getValue(element, runtime: runtime) else { return nil }
-        // AXSlider values can come as NSNumber or CFNumber
+        // A Boolean also bridges to NSNumber, but cannot establish a slider position.
         if let number = value as? NSNumber {
+            guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
             return number.doubleValue
         }
         // Try string-based value and parse
@@ -189,16 +190,7 @@ enum AXValueExtractors {
 
     /// Read a track header and extract its basic state.
     ///
-    /// WS3 AC2 (value-only honesty fix): `pan`/`automationMode` now
-    /// report the REAL track-header values instead of the fabricated
-    /// `0.0`/`.off`. The public `TrackState` fields remain unchanged —
-    /// they stay non-optional `Double`/`AutomationMode` with no
-    /// sentinel, no nullable, and no new enum case. Internal AX provenance is
-    /// excluded from Codable output. On a rare AX-read failure each reader
-    /// returns the SAME default the resource fabricated before this fix, so no
-    /// new unreadable representation is introduced (the resource's existing
-    /// `source`/`ax_occluded` fields already flag degraded reads). `level_db` is Logic's own text on
-    /// the header's fader and is absent when it does not read.
+    /// Keep absent controls distinct from observed centre, off and unselected.
     static func extractTrackState(
         from header: AXUIElement,
         index: Int,
@@ -260,9 +252,10 @@ enum AXValueExtractors {
             isInputMonitoring: inputMonitoring,
             isSelected: selected ?? false,
             selectionReadback: selected,
+            selectionUnread: selected == nil,
             levelDB: trackHeaderLevelDB(from: header, runtime: runtime, observingExposure: observingExposure),
             pan: pan ?? 0, panObserved: pan != nil,
-            automationMode: extractTrackAutomationMode(from: header, runtime: runtime, observingExposure: observingExposure),
+            automationMode: extractTrackAutomationModeIfReadable(from: header, runtime: runtime, observingExposure: observingExposure),
             color: extractTrackColor(from: header, runtime: runtime),
             liveIdentityBacked: extractedName.liveIdentityBacked,
             isStackHeader: stack.isStackHeader,
@@ -441,7 +434,10 @@ enum AXValueExtractors {
     /// position. Both spellings are the same separator -- Apple's own tables carry both, which is
     /// why `docs/canon/DECORATION-RULES.json` lists them together for a field label.
     static func valueLooksLikeAClockTime(_ value: String) -> Bool {
-        value.contains(":") || value.contains("\u{FF1A}")
+        #if DEBUG
+        LanguageTrace.parses("clockTime", value)
+        #endif
+        return value.contains(":") || value.contains("\u{FF1A}")
     }
 
     /// Read one current key popup, without opening it or borrowing a saved project value.
@@ -543,6 +539,7 @@ enum AXValueExtractors {
             if AXLocalePolicy.tempoFieldLabel.containsAny(in: descLower) {
                 if let tempo = Double(value.replacingOccurrences(of: " BPM", with: "")) {
                     state.tempo = tempo
+                    state.observedTempo = tempo
                 }
             } else if AXLocalePolicy.playheadPositionFieldLabel.containsAny(in: descLower)
                 || value.contains(".") && !valueLooksLikeAClockTime(value) {
@@ -605,6 +602,7 @@ enum AXValueExtractors {
             let desc = (AXHelpers.getDescription(slider, runtime: runtime) ?? "").lowercased()
             if AXLocalePolicy.tempoSliderContainsLabel.containsAny(in: desc), let tempo = extractSliderValue(slider, runtime: runtime) {
                 state.tempo = tempo
+                state.observedTempo = tempo
             }
         }
         for slider in positionSliders {
@@ -740,7 +738,7 @@ enum AXValueExtractors {
         return usable(extractTextValue(field, runtime: runtime))
     }
 
-    private static func extractTrackName(
+    static func extractTrackName(
         from header: AXUIElement,
         runtime: AXHelpers.Runtime,
         observingExposure: AXTrackBinding.Exposure? = nil
@@ -810,7 +808,13 @@ enum AXValueExtractors {
             ).lowercased()
             let matched = labels?.containsAny(in: desc) ?? desc.contains(prefix.lowercased())
             if matched {
-                return extractButtonState(control, runtime: runtime)
+                guard case .success(let value) = AXHelpers.getAttributeResult(
+                    control, kAXValueAttribute as String, runtime: runtime) as Result<AnyObject?, AXHelpers.AXStatusError>
+                else { return nil }
+                // LB-199. A mute that comes from a muted stack or from another track's solo blinks between -1 and 0.
+                // The track's own mute stands at 1, so both phases say that it is off.
+                if prefix != UIFlow.monitor.canonical, (value as? NSNumber)?.doubleValue == -1 { return false }
+                return buttonState(from: value)
             }
         }
         return nil

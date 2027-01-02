@@ -477,6 +477,8 @@ class HostedNotRunRuleTests(XUnitFixture):
                 ("logic_host", None),
             "LogicProMCPTests.Issue1906OfflineSendsTests/savedPairs()":
                 ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflineTrackCreateTests/deleteOrderedAudio()":
+                ("logic_host", None),
             "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracle()":
                 ("logic_host", None),
             "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleAdd()":

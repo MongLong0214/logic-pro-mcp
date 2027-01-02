@@ -49,4 +49,6 @@ struct PluginCapabilityManifest: Codable, Equatable, Sendable {
     let parameters: [GenericPluginParameter]
     let approved: Bool
     let manifestFingerprint: String
+    /// The UI signature over the labels in their common form, which a page pinned in English is compared with.
+    var commonSignatureFingerprint: String? = nil
 }

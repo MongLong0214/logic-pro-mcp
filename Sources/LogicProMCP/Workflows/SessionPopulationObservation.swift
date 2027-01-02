@@ -23,6 +23,8 @@ enum SessionPopulationObservation {
         let endedAt: Date
         var stable: Bool
         var uiEffects: UIEffects = .init()
+        /// Why `tracks` is nil although they were asked for.
+        var trackReadFailure: AXLogicProElements.TrackRailFailure? = nil
         var mixerPresentation: MixerPresentation? = nil
         var presentationObservation: PresentationObservation? = nil
         var hostObservation: ProcessUtils.LogicHostObservation? = nil
@@ -36,6 +38,7 @@ enum SessionPopulationObservation {
         /// A held all-shown page or the clean saved order of the entire rail.
         /// Requires an independent bound count for complete whole-population coverage.
         var populationEndSource: String? = nil
+        var savedDepths: [Int]? = nil
         var savedArrangeTypes: [TrackType]? = nil
         var savedArrangeDigest: String? = nil
         var audioOrder = false
@@ -259,6 +262,27 @@ enum SessionPopulationObservation {
         let reading: Reading
         let boundary: StateCache.CaptureBoundary
         let population: FreshPopulation
+    }
+
+    // One inspection only. Keep the first blocking witness, never an AX title,
+    // value, description or arbitrary role supplied by a plug-in.
+    final class EditingFocus: @unchecked Sendable {
+        @TaskLocal static var current: EditingFocus?
+        private let lock = NSLock()
+        private var detail: String?
+        var hint: String? { lock.withLock { detail } }
+
+        func record(role: String, parent: String?) {
+            let names = ["AXTextField": "text field", "AXTextArea": "text area", "AXComboBox": "combo box",
+                         "AXGroup": "group", "AXRow": "row", "AXTable": "table", "AXWindow": "window",
+                         "AXSheet": "sheet", "AXDialog": "dialog", "AXScrollArea": "scroll area",
+                         "AXLayoutItem": "track or channel strip", "AXToolbar": "toolbar", "AXOutline": "outline", "AXSearchField": "search field"]
+            let editor = names[role] ?? "text editor"
+            let place = parent.flatMap { names[$0] }.map { " in a Logic " + $0 } ?? " in Logic"
+            lock.withLock {
+                if detail == nil { detail = "A \(editor)\(place) had keyboard focus. Finish editing and try again; no replacement report was published." }
+            }
+        }
     }
 
     enum AcquisitionError: Error {
@@ -680,7 +704,7 @@ enum SessionPopulationObservation {
         )
     }
 
-    private static func issueMixerReferences(
+    static func issueMixerReferences(
         _ strips: [ChannelStripState], registry: TargetRegistry,
         snapshot: TargetRegistrySnapshot, stoppingWhen stop: @Sendable () -> Bool
     ) async -> [TargetReference?]? {
@@ -930,8 +954,10 @@ enum SessionPopulationObservation {
         let ambiguousTrackIndices: [Int]
         let collapsedStackRows: [Int]
         var nextStep: String? = nil
+        var readFailure: AXLogicProElements.TrackRailFailure? = nil
 
         enum CodingKeys: String, CodingKey {
+            case readFailure = "read_failure"
             case coverage
             case reasons
             case witnesses
@@ -1390,7 +1416,8 @@ enum SessionPopulationObservation {
             if capture.endedAt.timeIntervalSince(capture.tracksFetchedAt) > ProjectSessionAudit.staleThresholdSeconds {
                 tracksReasons.append(.trackCacheStale)
             }
-            if !collapsedStackRows.isEmpty && !selectedMembershipObserved {
+            let explained = request.nameAssociationsOnly && capture.freshPopulation?.savedDepths?.count == live.count
+            if !collapsedStackRows.isEmpty && !selectedMembershipObserved && !explained {
                 tracksReasons.append(.collapsedTrackStack)
             }
             if capture.freshPopulation?.hiddenTracksShown == false && !selectedMembershipObserved {
@@ -1405,7 +1432,7 @@ enum SessionPopulationObservation {
             } else if let expected = capture.fileTrackCount {
                 // The clean saved order is independent of the Hide control.
                 // Neither a cached count nor an unread control supplies it.
-                if expected != live.count { tracksReasons.append(.trackReadbackGap) }
+                if expected != live.count && !explained { tracksReasons.append(.trackReadbackGap) }
                 else if capture.freshPopulation?.populationEndSource != "ax_all_shown_single_page"
                     && capture.freshPopulation?.populationEndSource != SavedTrackRail.source {
                     tracksReasons.append(.countIsTheOnlyEndWitness)
@@ -1449,7 +1476,11 @@ enum SessionPopulationObservation {
             rows: rows,
             ambiguousTrackIndices: ambiguousTrackIndices,
             collapsedStackRows: collapsedStackRows,
-            nextStep: tracksCoverage == .partial ? capture.freshPopulation?.trackGap?.rawValue : nil
+            nextStep: tracksCoverage == .partial ? capture.freshPopulation?.trackGap?.rawValue
+                : tracksReasons == [.freshTrackReadUnavailable]
+                    && capture.freshPopulation?.trackReadFailure?.axStatus == AXLogicProElements.TrackRailFailure.hiddenByMixer
+                    ? UndrawnTrackList.hint : nil,
+            readFailure: tracksReasons == [.freshTrackReadUnavailable] ? capture.freshPopulation?.trackReadFailure : nil
         )
 
         // `mixerDataSource` is the sole producer of these three labels, and `logic://mixer`
@@ -1707,11 +1738,13 @@ enum SessionPopulationObservation {
                 guard !moved, capture.freshPopulation?.stable == true, !capture.projectFileNotBound,
                       let path = capture.project.filePath else { throw SavedTrackColor.Failure("unbound_or_moved") }
                 let saved = try colorReader.read(path)
-                guard saved.rows.count == allRows.count, allRows.enumerated().allSatisfy({ index, row in
-                    row.trackIndex == index && row.name.utf8.elementsEqual(saved.rows[index].name.utf8)
+                let unfolded = saved.rows.count == allRows.count
+                let indices = unfolded ? Array(saved.rows.indices) : saved.visible
+                guard indices.count == allRows.count, allRows.enumerated().allSatisfy({ index, row in
+                    row.trackIndex == index && row.name.utf8.elementsEqual(saved.rows[indices[index]].name.utf8)
                 }) else { throw SavedTrackColor.Failure("rail_mismatch") }
                 for i in tracks.rows.indices {
-                    tracks.rows[i].color = saved.reading(tracks.rows[i].trackIndex)
+                    tracks.rows[i].color = saved.savedReading(indices[tracks.rows[i].trackIndex])
                 }
             } catch {
                 for i in tracks.rows.indices { tracks.rows[i].color = .unknown(String(describing: error)) }

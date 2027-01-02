@@ -428,6 +428,11 @@ enum OfflinePlugins {
 
     static let pluginVariants: Set<Int> = [147, 273]
     static let nativeInstruments: Set<Int> = [158]
+    /// The type numbers of Logic's older instruments with one clear use: the number in the slot of saved projects
+    /// (Logic's own, 13.0.1) is the one in the instrument's setting files. Synthesizers with many uses are left out.
+    static let nativeInstrumentNames: [Int: String] = [
+        213: "Vintage Electric Piano", 216: "Vintage B3 Organ", 223: "Vintage Clav", 238: "Ultrabeat", 281: "Drum Synth",
+    ]
     static let codedNames: [String: String] = [
         "ANML0": "Drum Kit Designer", "SAM10": "Sampler", "PRRT0": "Quick Sampler", "ExI20": "External Instrument",
         "InWr1": "Vintage Mellotron", "InWr2": "Studio Horns", "InWr3": "Studio Strings", "InWr4": "Studio Piano",

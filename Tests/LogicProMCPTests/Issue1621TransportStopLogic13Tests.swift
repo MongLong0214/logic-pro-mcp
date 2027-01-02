@@ -288,6 +288,21 @@ struct Issue1621TransportStopLogic13Tests {
         func healthCheck() async -> ChannelHealth { .healthy(detail: "fake") }
     }
 
+    @Test func alreadyStoppedSummaryUsesOnlyObservedDisplays() async throws {
+        for tempo: Double? in [nil, 120] {
+            var state = TransportState(lastUpdated: Date())
+            state.observedTempo = tempo
+            let router = ChannelRouter()
+            await router.register(Readings(id: .accessibility, states: [state]))
+            let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router,
+                cache: StateCache(), sleep: { _ in })
+            let body = try #require(issue1621Object(sharedToolText(result)))
+            let summary = try #require(body["observed_after"] as? [String: Any])
+            #expect(summary["position"] == nil)
+            #expect(summary["tempo"] as? Double == tempo)
+        }
+    }
+
     @Test("A concurrent poll on every observation cannot suppress or repeat Stop")
     func stopDuringResourcePolling() async throws {
         let cache = StateCache(), router = ChannelRouter()
@@ -302,6 +317,7 @@ struct Issue1621TransportStopLogic13Tests {
         #expect(calls.filter { $0 == "transport.stop" }.count == 1)
         #expect(calls.filter { $0 == "transport.get_state" }.count == 4)
         let envelope = try #require(issue1621Object(sharedToolText(result)))
+        #expect(envelope["observed_position"] == nil)
         #expect(envelope["state"] as? String == "A")
     }
 

@@ -189,7 +189,8 @@ struct PatchBrowserTests {
                 return true
             })
         }
-        func load(_ path: String = "Bass/Sub Bass", index: Int = 1, name: String = "Bass", disk: [String] = ["Bass/Sub Bass"], instrument: Bool? = true) async -> [String: Any] {
+        func load(_ path: String = "Bass/Sub Bass", index: Int = 1, name: String = "Bass", disk: [String] = ["Bass/Sub Bass"], instrument: Bool? = true,
+                  names: [String: String] = [:], collation: Locale = Locale(identifier: "en_US")) async -> [String: Any] {
             let result = await AccessibilityChannel.setTrackInstrument(
                 params: ["index": String(index), "path": path, "name": name], library: { PatchBrowserTests.library(disk) },
                 runtime: runtime, instrument: { _ in instrument }, ranges: PatchBrowser.Rows(count: { _ in
@@ -209,7 +210,8 @@ struct PatchBrowserTests {
                     if self.sortedMode == "wrongSetting" { return "Studio Grand" }
                     if let ready = self.settingReady, ContinuousClock.now < ready { return "Studio Grand" }
                     return self.strip.first
-                }, readMixerSetting: { _ in self.sortedMode == "mixerOnly" ? self.strip.first : nil }, seconds: sortedMode == "slow" ? 3 : 0.1, rebuild: 0.1)
+                }, readMixerSetting: { _ in self.sortedMode == "mixerOnly" ? self.strip.first : nil }, patchNames: names,
+                collation: collation, seconds: sortedMode == "slow" ? 3 : 0.1, rebuild: 0.1)
             return sharedJSONObject(result.message) ?? [:]
         }
     }
@@ -377,6 +379,43 @@ struct PatchBrowserTests {
         #expect(inBrowser.selections == 0 && !inBrowser.shown)
     }
 
+    /// Traditional Chinese Logic 13.0.1 shows "Punchy Bottom.patch" as 寬闊底部 in the Browser and on the Setting button
+    /// (its Library's Item.strings). Before, the server searched the file's name and found no row.
+    @Test(arguments: [false, true])
+    func aPatchIsFoundAndConfirmedUnderTheNameLogicShows(userNamed: Bool) async throws {
+        let logic = Logic(); logic.userNamed = userNamed
+        logic.patches = ["寬闊底部", "Punchy Bottom Bass", "Easy"]; logic.draw(filter: nil)
+        let answer = await logic.load("Bass/Punchy Bottom", disk: ["Bass/Punchy Bottom"], names: ["Punchy Bottom": "寬闊底部"])
+        #expect(answer["state"] as? String == "A")
+        #expect(answer["observed_patch_name"] as? String == "Punchy Bottom")
+        #expect(answer["shown_patch_name"] as? String == "寬闊底部")
+        #expect(logic.selections == 1 && logic.strip.first == "寬闊底部")
+    }
+
+    /// Two files that Logic shows under one name cannot be told apart in its Browser (33 such pairs in Traditional Chinese).
+    @Test func twoFilesThatLogicShowsUnderOneNameAreRefused() async {
+        let logic = Logic(); logic.patches = ["用力敲擊", "Easy"]; logic.draw(filter: nil)
+        let answer = await logic.load("Drums/Hard Knock", disk: ["Drums/Hard Knock", "Drums/Hard Knocking"],
+                                      names: ["Hard Knock": "用力敲擊", "Hard Knocking": "用力敲擊"])
+        #expect(answer["error"] as? String == "ambiguous_target_name" && answer["patches_with_this_name"] as? Int == 2)
+        #expect(logic.selections == 0 && logic.menuPresses == 0)
+    }
+
+    /// The table is Logic's own: the installed Library's Item.strings for the language of the menus.
+    @Test func theShownNamesAreReadFromLogicsLibraryForItsLanguage() throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("names-\(UUID().uuidString).app")
+        let folder = app.appendingPathComponent("Contents/Resources/Library.bundle/ContentDatabaseV02.db/zh_TW.lproj")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: app) }
+        let strings = ["InsP/Punchy Bottom": "寬闊底部", "AdiP/Punchy Bottom": "other", "InsP/Studio Grand": "錄音室大鋼琴"]
+        try PropertyListSerialization.data(fromPropertyList: strings, format: .binary, options: 0)
+            .write(to: folder.appendingPathComponent("Item.strings"))
+        let table = try #require(PatchNames.table(locale: "zh-TW", app: app.path))
+        #expect(table == ["Punchy Bottom": "寬闊底部", "Studio Grand": "錄音室大鋼琴"])
+        #expect(PatchNames.table(locale: "zh-CN", app: app.path) == nil)
+        #expect(PatchNames.table(locale: nil, app: app.path) == nil)
+    }
+
     @Test(arguments: ["unfiltered", "chip and text", "just removed"])
     func loadThroughTransientBrowserResults(_ state: String) async throws {
         let logic = Logic()
@@ -461,7 +500,7 @@ struct PatchBrowserTests {
         #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
     }
 
-    @Test(arguments: ["ordinary", "allCategory", "instrumentsOff", "unreadScroll", "twoChips", "chipRedraw", "concurrentSearch", "retained", "mixerOnly", "noSetting", "wrongSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
+    @Test(arguments: ["ordinary", "allCategory", "instrumentsOff", "unreadScroll", "twoChips", "chipRedraw", "concurrentSearch", "retained", "mixerOnly", "noSetting", "wrongSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting", "zh-Hans", "zh-Hans by a Korean Mac"])
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
@@ -470,10 +509,15 @@ struct PatchBrowserTests {
         if mode == "changedTrack" { logic.tracks[1] = "Báss" }
         if mode == "descending" { logic.patches.reverse() }
         if mode == "duplicate" { logic.patches[5] = "Sub Bass" }
+        // Rows of Logic 13.0.1 zh-CN in the order it shows them (indices 0, 31, 37, 5754 and 5830 of 5831): Han by pinyin, Latin
+        // after Han. A Korean Mac puts 暗黑剧院 before 阿贝伍德, so its comparison passes the wanted row by.
+        let chinese = mode.hasPrefix("zh-Hans")
+        if chinese { logic.patches = ["", "8-Bit 粗糙感", "阿贝伍德", "暗黑剧院", "重击底部", "ZappBass - 深蓝色", ""] }
+        let wanted = chinese ? "阿贝伍德" : "Sub Bass"
         logic.draw(filter: nil)
         let b = logic.b
         func e(_ n: Int) -> AXUIElement { b.element(n) }
-        b.setAttribute(e(mode == "descending" ? 206 : 212), kAXSelectedAttribute, mode == "retained")
+        b.setAttribute(e(mode == "descending" || chinese ? 206 : 212), kAXSelectedAttribute, mode == "retained")
         b.setAttribute(logic.field, kAXValueAttribute, "pending")
         b.setAttribute(e(30), kAXRoleAttribute, "AXButton")
         b.setAttribute(e(30), kAXDescriptionAttribute, "More")
@@ -555,8 +599,10 @@ struct PatchBrowserTests {
                 model.chipRedrawPending = true
             }
         }
-        let path = "Bass/Sub Bass"
-        let answer = await logic.load(path, name: logic.tracks[1], disk: [path, "Piano/Studio Grand"])
+        let path = chinese ? "Piano/Abbey Wood" : "Bass/Sub Bass"
+        let answer = await logic.load(path, name: logic.tracks[1], disk: [path, "Piano/Studio Grand"],
+                                      names: chinese ? ["Abbey Wood": "阿贝伍德"] : [:],
+                                      collation: Locale(identifier: mode == "zh-Hans" ? "zh-Hans" : mode.hasPrefix("zh") ? "ko_KR" : "en_US"))
         if mode == "concurrentSearch" {
             #expect(logic.fieldText == "User edit" && logic.confirmations == 0)
             let restored = try #require(answer["browser_restored"] as? Bool)
@@ -608,6 +654,9 @@ struct PatchBrowserTests {
         case "duplicate", "changedTrack", "changedSetting":
             #expect(answer["state"] as? String == "C")
             #expect(logic.selections == 0)
+        case "zh-Hans by a Korean Mac":
+            #expect(answer["state"] as? String == "C" && answer["error"] as? String == "element_not_found")
+            #expect(logic.selections == 0)
         case "retained":
             #expect(answer["state"] as? String == "A")
             let retained = try #require(answer["row_already_selected"] as? Bool)
@@ -615,9 +664,9 @@ struct PatchBrowserTests {
             #expect(logic.selections == 1 && logic.strip[0] == "Sub Bass")
             #expect(answer["verify_source"] as? String == "channel_strip_setting")
         default:
-            #expect(answer["state"] as? String == "A")
+            #expect(answer["state"] as? String == "A", "\(answer["hint"] ?? "")")
             #expect(logic.selections == 1)
-            #expect(logic.strip[0] == "Sub Bass")
+            #expect(logic.strip[0] == wanted)
             #expect(answer["verify_source"] as? String == "channel_strip_setting")
         }
     }

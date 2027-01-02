@@ -32,7 +32,7 @@ enum AuxBus {
         var sendBuses: [Int] { occupiedSends.compactMap { $0.destinationDisplay.flatMap(AuxBus.sendNumber) } }
         func feeds(_ bus: Int) -> Bool { outputBus == bus || sendBuses.contains(bus) }
 
-        /// What did not say where it goes or comes from; while anything is in here no bus is known to be free.
+        /// Which routing fields did not read. An unread input is never evidence of no slot.
         var unknown: [String] {
             var parts: [String] = []
             if input == .unreadable { parts.append("input") }
@@ -89,6 +89,17 @@ enum AuxBus {
         func sameSends(as other: Strip) -> Bool {
             let a = content, b = other.content
             return a.capable == b.capable && a.groups == b.groups && a.clusters == b.clusters
+        }
+
+        /// Compare the fields that read on both sides of a redraw. Only a
+        /// host-chosen summing bus may proceed with a missing peer input.
+        func matchesPeer(_ other: Strip, summing: Bool = false, rerouted: Bool = false) -> Bool {
+            guard name == other.name, identifier == other.identifier,
+                  input == other.input || (summing && (input == .unreadable || other.input == .unreadable)),
+                  rerouted || output == other.output || output == .unreadable || other.output == .unreadable
+                    || AccessibilityChannel.AuxPeers.genericOutput(self)
+                    || AccessibilityChannel.AuxPeers.genericOutput(other) else { return false }
+            return sends == nil || other.sends == nil || sameSends(as: other)
         }
 
         func changes(to other: Strip) -> [String] {
@@ -178,6 +189,9 @@ enum AuxBus {
 
     // Only the outgoing bus head is a number. A receiver name can itself contain digits.
     static func sendNumber(_ label: String) -> Int? {
+        #if DEBUG
+        LanguageTrace.parses("sendNumber", label)
+        #endif
         guard label.contains("→") else { return number(label) }
         let parts = label.components(separatedBy: "→")
         guard parts.count == 2, !parts[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -187,8 +201,35 @@ enum AuxBus {
 
     static func receivers(of bus: Int, in strips: [Strip]) -> [Int] { strips.indices.filter { strips[$0].inputBus == bus } }
 
+    // Audio tracks can take a bus too. Only .noSlot proves there is no input.
+    // The source must also support readback and rollback of its connection.
+    static func allocationReadable(_ routes: [Strip], source: Int) -> Bool {
+        routes.indices.contains(source) && routes[source].complete
+            && routes.allSatisfy { $0.name?.isEmpty == false && $0.input != .unreadable }
+    }
+
+    static func unverified(_ routes: [Strip]) -> [String] {
+        routes.enumerated().compactMap { i, route in route.complete ? nil : (route.name ?? "strip \(i)") }
+    }
+
+    /// Keep the first occurrence in Mixer order without collapsing same-name strips.
+    static func includeUnverified(_ names: [String], in prior: inout [String]) {
+        var seen = prior
+        for name in names {
+            if let i = seen.firstIndex(of: name) { seen.remove(at: i) }
+            else { prior.append(name) }
+        }
+    }
+
+    static func reportUnverified(_ names: [String], into body: inout [String: Any]) {
+        guard !names.isEmpty else { return }
+        body["unverified_strips"] = Array(names.prefix(10))
+        body["unverified_strip_count"] = names.count
+    }
+
     /// The lowest bus that no strip reads or feeds and whose menu entry names no strip.
     static func free(in strips: [Strip], offered: [(number: Int, title: String)]) -> Int? {
+        guard !strips.contains(where: { $0.input == .unreadable }) else { return nil }
         let used = Set(strips.flatMap { [$0.inputBus, $0.outputBus].compactMap { $0 } + $0.sendBuses })
         let named = Set(offered.filter { $0.title.contains("\u{2192}") }.map(\.number))
         return offered.map(\.number).filter { !used.contains($0) && !named.contains($0) }.min()
@@ -285,7 +326,9 @@ enum AuxBus {
         func matches(_ rest: [Strip]) -> Bool {
             guard rest.count == before.count, rest.indices.contains(source) else { return false }
             return rest.indices.allSatisfy { index in
-                guard index == source else { return before[index] == rest[index] }
+                guard index == source else {
+                    return before[index].matchesPeer(rest[index]) && (!mayCreate || !rest[index].feeds(bus))
+                }
                 let (old, new) = (before[index], rest[index])
                 guard new.sameOutside(via, old) else { return false }
                 switch via {

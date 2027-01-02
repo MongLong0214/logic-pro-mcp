@@ -392,7 +392,8 @@ private func boundaryCrossingPackets() -> [[UInt8]] {
     let snapshot = harness.snapshot()
     #expect(snapshot.createSourceCalls == 0)
     #expect(snapshot.createDestinationCalls == 0)
-    #expect(snapshot.disposedClients == [harness.createdClient])
+    #expect(snapshot.createClientCalls == 0)
+    #expect(snapshot.disposedClients.isEmpty)
 }
 
 // #736 — the lock must be held across the census AND the creation it decides, or two processes

@@ -19,24 +19,73 @@ struct SavedTrackRail {
     private let file: URL
     private let modified: Date
     private let names: [String]
+    let depths: [Int]
     let types: [TrackType]
     let sourceDigest: String
     private let data: LogicProjectData
     var audioOrder: Bool {
-        guard let run = try? data.arrangeRun() else { return false }
+        guard let run = try? data.arrangeRun(), run.count == names.count + 1,
+              LogicProjectData.trackStacks(data.arrangeRows(run)).isEmpty else { return false }
         let channels = data.arrangeRows(run).dropLast().compactMap { row -> Int? in
             guard let label = row.label, OfflineOrganize.trackType(forChannel: label) == .audio else { return nil }
             return label.split(separator: " ").last.flatMap { Int($0) }
         }
         return channels.count == names.count && channels == channels.sorted() && Set(channels).count == channels.count
     }
-    var evidence: [Int: [OfflineOrganize.Evidence]] { SessionOrganizePlanner.savedEvidence(data) }
+    let indices: [Int]
+    var evidence: [Int: [OfflineOrganize.Evidence]] {
+        let all = SessionOrganizePlanner.savedEvidence(data)
+        var result: [Int: [OfflineOrganize.Evidence]] = [:]
+        for (i, index) in indices.enumerated() { result[i] = all[index] }
+        return result
+    }
+
+    struct Row: Equatable, Sendable {
+        let name: String
+        var isStackHeader: Bool? = false
+        var collapsed: Bool?
+        var depth = 0
+
+        static func == (a: Self, b: Self) -> Bool {
+            a.name.utf8.elementsEqual(b.name.utf8) && a.isStackHeader == b.isStackHeader
+                && a.collapsed == b.collapsed && a.depth == b.depth
+        }
+    }
+
+    static func visibleRows(saved: [Row], live: [Row]) -> [Int]? {
+        let depths = saved.map(\.depth)
+        guard depths.first == 0 else { return nil }
+        for i in depths.indices.dropFirst() where depths[i] > depths[i - 1] {
+            guard depths[i] == depths[i - 1] + 1, saved[i - 1].isStackHeader == true else { return nil }
+        }
+        var cursor = 0, result: [Int] = []
+        for row in live {
+            guard saved.indices.contains(cursor), let header = row.isStackHeader,
+                  saved[cursor].isStackHeader == header, !row.name.isEmpty,
+                  row.name.utf8.elementsEqual(saved[cursor].name.utf8),
+                  header ? row.collapsed != nil : row.collapsed != true else { return nil }
+            result.append(cursor)
+            cursor = row.collapsed == true ? LogicProjectData.spanEnd(depths, cursor) : cursor + 1
+        }
+        return cursor == saved.count ? result : nil
+    }
+
+    static func layout(_ rows: [LogicProjectData.ArrangeRow]) -> [Row] {
+        let headers = Set(LogicProjectData.trackStacks(rows).map(\.key))
+        return rows.dropLast().map { Row(name: $0.name ?? "", isStackHeader: headers.contains($0.key), depth: $0.depth) }
+    }
 
     static func names(in data: LogicProjectData) -> [String]? {
         decoded(in: data)?.names
     }
 
     static func decoded(in data: LogicProjectData) -> (names: [String], types: [TrackType])? {
+        guard let rail = decodedLayout(in: data),
+              rail.rows.allSatisfy({ $0.depth == 0 && $0.isStackHeader == false }) else { return nil }
+        return (rail.rows.map(\.name), rail.types)
+    }
+
+    static func decodedLayout(in data: LogicProjectData) -> (rows: [Row], types: [TrackType])? {
         guard LogicProjectData.supportedFileFormats.contains(data.fileFormat) else { return nil }
         // Avoid the offline editor's longest-run fallback: require exactly one
         // arrange run contained in a larger mixer run, with consecutive keys.
@@ -48,8 +97,7 @@ struct SavedTrackRail {
         let rows = data.arrangeRows(run)
         guard rows.last?.label == "Output 1-2",
               Set(rows.map(\.objectID)).count == rows.count,
-              rows.enumerated().allSatisfy({ $0.offset == $0.element.key && $0.element.depth == 0 }),
-              LogicProjectData.trackStacks(rows).isEmpty else { return nil }
+              rows.enumerated().allSatisfy({ $0.offset == $0.element.key }), rows.last?.depth == 0 else { return nil }
         let objects = Dictionary(grouping: data.trackObjects(), by: \.objectID)
         let channels = Dictionary(grouping: data.routedChannels(), by: \.own)
         for row in rows {
@@ -64,7 +112,7 @@ struct SavedTrackRail {
             guard let label = row.label else { return .unknown }
             return OfflineOrganize.trackType(forChannel: label) ?? .unknown
         }
-        return names.count == rows.count - 1 ? (names, types) : nil
+        return names.count == rows.count - 1 ? (layout(rows), types) : nil
     }
 
     // Completeness compares sequences including multiplicity. Target identity
@@ -97,14 +145,18 @@ struct SavedTrackRail {
     }
 
     static func read(document: String, window: AXUIElement, ax: AXHelpers.Runtime,
-                     reader: LogicProjectFileReader.Runtime) -> Self? {
+                     reader: LogicProjectFileReader.Runtime, live: [Row]? = nil, count: Int? = nil) -> Self? {
         guard !Task.isCancelled, edited(window, ax) == false, let file = leaf(document),
               let modified = reader.mtime(file),
               let bytes = reader.readPlistData(file), bytes.count <= LogicProjectFileReader.maxPlistBytes,
-              let data = try? LogicProjectData(bytes: Array(bytes)), let rail = Self.decoded(in: data),
+              let data = try? LogicProjectData(bytes: Array(bytes)), let rail = Self.decodedLayout(in: data),
+              count == nil || count == rail.rows.count,
+              live != nil || rail.rows.allSatisfy({ $0.depth == 0 && $0.isStackHeader == false }),
+              let indices = visibleRows(saved: rail.rows, live: live ?? rail.rows),
               reader.mtime(file) == modified else { return nil }
-        return Self(document: document, file: file, modified: modified, names: rail.names, types: rail.types,
-                    sourceDigest: OfflineOrganize.sha256(data.bytes), data: data)
+        return Self(document: document, file: file, modified: modified, names: indices.map { rail.rows[$0].name },
+                    depths: indices.map { rail.rows[$0].depth }, types: indices.map { rail.types[$0] },
+                    sourceDigest: OfflineOrganize.sha256(data.bytes), data: data, indices: indices)
     }
 
     // AXChildren includes rows beyond the viewport. Compare the unfiltered list:

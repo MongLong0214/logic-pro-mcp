@@ -113,6 +113,31 @@ class QualificationSummaryTests(unittest.TestCase):
                 self.build()
             path.write_text(original)
 
+    def test_release_requires_only_cases_due_in_its_language(self):
+        rows = [self.row, dict(self.row, case="grid-labels", locales=["de-DE"])]
+        with patch.object(q.recipe_runner, "read_table", return_value={"recipes": rows}):
+            self.assertIn("mixer.set_pan", self.build()["exercised"])
+            self.path.write_text(json.dumps(dict(self.recipe, locale="de-DE")))
+            with self.assertRaises(ValueError):
+                self.build()
+            keys = ["mixer.set_pan", "mixer.set_pan[grid-labels]"]
+            self.path.write_text(json.dumps(dict(self.recipe, locale="de-DE", selected=keys,
+                                                 results=dict.fromkeys(keys, "pass"))))
+            self.assertIn("mixer.set_pan", self.build()["exercised"])
+
+    def test_each_case_must_pass_for_recipe_credit(self):
+        cases = [dict(self.row, case=k) for k in ("return", "stereo")]
+        keys = [q.recipe_runner.row_key(row) for row in cases]
+        with patch.object(q.recipe_runner, "read_table", return_value={"recipes": cases}):
+            for selected in (keys[:1], keys):
+                report = dict(self.recipe, selected=selected, results=dict.fromkeys(selected, "pass"))
+                self.path.write_text(json.dumps(report))
+                if selected == keys:
+                    self.assertIn("mixer.set_pan", self.build()["exercised"])
+                else:
+                    with self.assertRaises(ValueError):
+                        self.build()
+
     def test_partial_wrong_or_unobserved_recipes(self):
         for difference in [dict(complete=False), dict(error="interrupted"), dict(sha256="f"*64),
                            dict(locale=None), dict(selected=[]), dict(results={}),
@@ -228,6 +253,7 @@ class PublicEvidenceTests(unittest.TestCase):
         notes = q.release_notes(self.summary, self.root)
         self.assertIn("Verified on: Logic Pro " + LOGIC_VERSION, notes)
         self.assertIn("Not verified: ", notes)
+        self.assertIn("/releases/download/v" + self.version.removeprefix("v") + "/" + q.NAME, notes)
         self.assertIn("Fixed", notes)
         del self.summary["projections"]["ko-KR"]
         with self.assertRaises(ValueError):
@@ -386,9 +412,8 @@ class PublicEvidenceTests(unittest.TestCase):
         for lane in tests:
             host = lane == "host-tests"
             tests[lane] = q.manifest.listed_ids(inventory, "logic_host" if host else "live", None if host else lane)
-        selected = [r["op"] for r in q.recipe_runner.read_table()["recipes"]
-                    if q.recipe_runner.released(r) and r["op"] not in listed]
         for loc, axis in self.summary["projections"].items():
+            selected = q.release_keys(listed, loc)
             axis.update(verdicts=gate, recipes=dict(selected=selected, sha256=self.binary, locale=loc, complete=True,
                         results=dict.fromkeys(selected, "pass")) if selected else None)
         self.summary["recipes"] = self.ko["recipes"]
@@ -408,7 +433,7 @@ class PublicEvidenceTests(unittest.TestCase):
             recipes = {r["op"] for r in q.recipe_runner.read_table()["recipes"]}
             hidden = next(op for op in listed if op not in recipes)
             for entries in ([e for e in gaps["entries"] if e["operation"] != hidden],
-                            [*gaps["entries"], dict(operation="tracks.mute", reason="x")]):
+                            [*gaps["entries"], dict(operation="tracks.arm", reason="x")]):
                 path.write_text(json.dumps(dict(gaps, entries=entries)))
                 self.fixture.assert_rejected(args, "wrong native exceptions")
             path.write_text(json.dumps(gaps))

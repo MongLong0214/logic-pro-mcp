@@ -1310,6 +1310,25 @@ struct SemanticOracleMutationTests {
         #expect(!wrongCriterionWasAccepted)
     }
 
+    @Test(arguments: [OperationID.pluginsGetParamVerified, .pluginsGetChannelEQStateVerified])
+    func mixerParameterReadRequiresPhysicalEvidence(_ operation: OperationID) throws {
+        let oracle = try #require(SemanticOracleTable.byOperationID[operation])
+        let fixture = try #require(SemanticOracleFixtures.byOperationID[operation])
+        var response = try #require(JSONSerialization.jsonObject(with: fixture.responseData) as? [String: Any])
+        var identity = try #require(response["target_identity"] as? [String: Any])
+        response["target_ref"] = "mix_example"
+        identity.removeValue(forKey: "track_index")
+        identity["strip_binding_source"] = "ax_physical_mixer_strip"
+        identity["mixer_strip_index"] = 3
+        for observed in [3, 4] {
+            identity["acquired_mixer_strip_index"] = observed
+            response["target_identity"] = identity
+            let data = try JSONSerialization.data(withJSONObject: response)
+            let accepted = try #require(oracle.evaluate(responseData: data, readbackData: fixture.readbackData))
+            if observed == 3 { #expect(accepted) } else { #expect(!accepted) }
+        }
+    }
+
     @Test func pluginSetParamVerifiedOracleAcceptsCheckboxStateAWithoutWeakeningSliderStateA() throws {
         let oracle = try #require(SemanticOracleTable.byOperationID[.pluginsSetParamVerified])
         let sliderFixture = try #require(SemanticOracleFixtures.byOperationID[.pluginsSetParamVerified])
@@ -2161,7 +2180,9 @@ enum JSONMutator {
     static func mutants(for constraint: OracleConstraint, in root: Any, readback: Any? = nil) -> [Mutant] {
         let key = constraint.key
         var mutants: [Mutant] = []
-        if !key.isEmpty, let dropped = remove(root, keyPath: key) {
+        if case .optionalTypedField = constraint {
+            // Absence is valid. The wrong-type mutation below must still fail.
+        } else if !key.isEmpty, let dropped = remove(root, keyPath: key) {
             mutants.append(Mutant(label: "drop \(key)", json: dropped))
         }
         switch constraint {
@@ -2191,7 +2212,7 @@ enum JSONMutator {
             ]))
         case .nonEmptyArray:
             mutants.append(contentsOf: replacements(root, key, [("emptied", [Any]())]))
-        case .typedField(_, let type):
+        case .typedField(_, let type), .optionalTypedField(_, let type):
             mutants.append(contentsOf: replacements(root, key, [("wrong type", wrongTyped(type))]))
         case .outputAssignment:
             mutants.append(contentsOf: replacements(root, key, [
@@ -2508,4 +2529,19 @@ enum JSONMutator {
         }
         return nil
     }
+}
+
+@Test(arguments: [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate])
+func musicalLandingWithoutSMPTE(_ operation: OperationID) throws {
+    let oracle = try #require(SemanticOracleTable.byOperationID[operation])
+    let fixture = try #require(SemanticOracleFixtures.byOperationID[operation])
+    var body = try #require(JSONInspector.parse(fixture.responseData) as? [String: Any])
+    body.removeValue(forKey: "observed_time_position")
+    func accepts() throws -> Bool {
+        oracle.evaluate(responseData: try JSONSerialization.data(withJSONObject: body),
+                        readbackData: fixture.readbackData) == true
+    }
+    #expect(try accepts())
+    body["observed"] = "99.1.1.1"
+    #expect(try !accepts())
 }

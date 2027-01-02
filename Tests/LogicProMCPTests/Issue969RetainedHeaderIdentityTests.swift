@@ -117,6 +117,22 @@ struct Issue969RetainedHeaderIdentityTests {
         #expect(!writeAttempted)
     }
 
+    @Test func duplicateSharedNameRequiresTheRetainedSource() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = Fixture()
+            f.builder.setAttribute(f.fields[6], kAXDescriptionAttribute as String, "Audio 6")
+            let refs = try await f.issue()
+            let ref = try #require(refs.byTrackIndex[5])
+            guard case .success(let row) = await f.resolve(ref, operation: "track.duplicate") else {
+                Issue.record("the live reference identifies the first of two equal names")
+                return
+            }
+            #expect(row.index == 5)
+            f.groupWithSameNamedParent()
+            try requireRefusal(await f.resolve(ref, operation: "track.duplicate"))
+        }
+    }
+
     @Test(arguments: ["track.select", "track.rename", "mixer.set_volume", "mixer.set_pan", "track.mute", "track.solo", "track.arm"])
     func sameNameSameOrdinalRecycledHeaderRefuses(operation: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {

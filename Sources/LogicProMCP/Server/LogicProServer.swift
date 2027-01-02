@@ -75,7 +75,7 @@ struct LogicProServerRuntimeOverrides: @unchecked Sendable {
     var startChannels: (@Sendable () async -> ChannelRouter.StartReport)?
     var startPoller: (@Sendable () async -> Void)?
     var registerHandlers: (@Sendable () async -> Void)?
-    var serve: (@Sendable () async throws -> Void)?
+    var serve: (@Sendable (StartupReadiness) async throws -> Void)?
     var stopPoller: (@Sendable () async -> Void)?
     var stopChannels: (@Sendable () async -> Void)?
     var stopPorts: (@Sendable () async -> Void)?
@@ -91,6 +91,7 @@ struct LogicProServerRuntimeOverrides: @unchecked Sendable {
 final class StartupReadiness: @unchecked Sendable {
     enum State: Equatable, Sendable {
         case pending
+        case reserved
         case ready
         case failed(String)
     }
@@ -100,7 +101,39 @@ final class StartupReadiness: @unchecked Sendable {
     private var closed = false
     private var waiters: [UUID: CheckedContinuation<State, Never>] = [:]
 
-    init() {}
+    private var usage: LogicUseLock?
+    private var activeReference: FileHandle?
+    private var launch: (@Sendable () async -> Void)?
+    private var task: Task<Void, Never>?
+
+    func arm(usage: LogicUseLock? = nil, _ work: @escaping @Sendable () async -> Void) {
+        lock.withLock {
+            if !closed && state == .pending {
+                self.usage = usage
+                launch = work
+            }
+        }
+    }
+
+    /// Serialize the first request with teardown. Disarming an idle plan breaks
+    /// the reference back to the plan without ever starting a task.
+    func disarm() -> Task<Void, Never>? {
+        lock.withLock {
+            launch = nil
+            return task
+        }
+    }
+
+    private func startIfNeeded() -> Bool {
+        lock.withLock {
+            guard !closed, task == nil, let work = launch else { return true }
+            guard usage?.canStart() != false else { return false }
+            activeReference = usage?.activeReference()
+            launch = nil
+            task = Task { await BringUpExecutor.run(work) }
+            return true
+        }
+    }
 
     var current: State {
         lock.lock(); defer { lock.unlock() }
@@ -123,7 +156,7 @@ final class StartupReadiness: @unchecked Sendable {
 
     private func resolve(_ outcome: State, closing: Bool = false) {
         lock.lock()
-        if closing { closed = true }
+        if closing { closed = true; launch = nil }
         guard state == .pending else { lock.unlock(); return }
         state = outcome
         let pending = waiters
@@ -132,17 +165,20 @@ final class StartupReadiness: @unchecked Sendable {
         for continuation in pending.values { continuation.resume(returning: outcome) }
     }
 
-    /// The bring-up outcome, or `.pending` when `seconds` pass first.
+    /// Reservation time counts against the same budget as bring-up. A
+    /// reservation timeout belongs to this waiter only and leaves launch armed.
     func wait(timeout seconds: Double) async -> State {
-        let id = UUID()
-        let timer = Task {
-            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-            self.expire(id)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while !startIfNeeded() {
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { return .reserved }
+            try? await Task.sleep(until: min(deadline, ContinuousClock.now.advanced(by: .milliseconds(100))),
+                                  clock: .continuous)
+            guard ContinuousClock.now < deadline else { return .reserved }
         }
-        defer { timer.cancel() }
+        let id = UUID()
         return await withCheckedContinuation { continuation in
             lock.lock()
-            if state != .pending {
+            guard state == .pending else {
                 let outcome = state
                 lock.unlock()
                 continuation.resume(returning: outcome)
@@ -150,6 +186,10 @@ final class StartupReadiness: @unchecked Sendable {
             }
             waiters[id] = continuation
             lock.unlock()
+            // Install the waiter before scheduling even a zero-length timeout.
+            DispatchQueue.global().asyncAfter(deadline: .now() + LogicProServer.secondsFromNow(until: deadline)) { [weak self] in
+                self?.expire(id)
+            }
         }
     }
 
@@ -194,33 +234,33 @@ enum BringUpExecutor {
 /// Internal lifecycle plan run by the server startup path.
 ///
 /// #1911: the protocol is served first. MIDI ports, channels and the poller come up in the
-/// background and report through `readiness`; `initialize` and `tools/list` never wait on them.
-/// The stored closures may capture actor references, so we keep the plan local
-/// and run it immediately rather than sharing it across concurrent contexts.
+/// background on first use and report through `readiness`; `initialize` and `tools/list` never wait on them.
+/// The plan is retained until demand or shutdown, whichever comes first.
 struct ServerRuntimePlan: @unchecked Sendable {
     let startPorts: () async throws -> Void
     let registerChannels: () async -> Void
     let startChannels: () async -> ChannelRouter.StartReport
     let startPoller: () async -> Void
     let registerHandlers: () async -> Void
-    let serve: () async throws -> Void
+    let serve: (StartupReadiness) async throws -> Void
     let stopPoller: () async -> Void
     let stopChannels: () async -> Void
     let stopPorts: () async -> Void
     let startupError: ([ChannelID: String]) -> Error
     var readiness = StartupReadiness()
+    var usage: LogicUseLock? = nil
 
     func run() async throws {
         await registerHandlers()
         let plan = self
-        let bringUp = Task { await BringUpExecutor.run { await plan.bringUp() } }
+        readiness.arm(usage: usage) { await plan.bringUp() }
         do {
-            try await serve()
+            try await serve(readiness)
         } catch {
-            await shutDown(bringUp)
+            await shutDown()
             throw error
         }
-        await shutDown(bringUp)
+        await shutDown()
     }
 
     /// Ports, then channels, then the poller. A failure is reported to tool calls through
@@ -266,7 +306,8 @@ struct ServerRuntimePlan: @unchecked Sendable {
     /// Production stdio parks in serve and DisconnectShutdown bounds stop() independently.
     static let shutdownGrace: Double = 2
 
-    private func shutDown(_ bringUp: Task<Void, Never>) async {
+    private func shutDown() async {
+        guard let bringUp = readiness.disarm() else { readiness.close(); return }
         if readiness.current == .pending { _ = await readiness.wait(timeout: Self.shutdownGrace) }
         readiness.close()
         bringUp.cancel()
@@ -510,6 +551,15 @@ final class LogicMutationGate: @unchecked Sendable {
 /// Exposes 10 dispatcher tools + 19 resources + 12 templates, routing through
 /// the ChannelRouter to the appropriate macOS communication channel.
 actor LogicProServer {
+    // Only the explicit reply that won the deadline race may retarget save/close.
+    static func sessionPath(from result: ReadResource.Result) -> String? {
+        guard let text = result.contents.first?.text, let envelope = decodedJSONObject(text),
+              envelope["success"] as? Bool != false,
+              let data = envelope["data"] as? [String: Any],
+              let path = data["filePath"] as? String, !path.isEmpty else { return nil }
+        return path
+    }
+
     private let server: Server
     private let router: ChannelRouter
     private let cache: StateCache
@@ -710,7 +760,8 @@ actor LogicProServer {
                             cache: cache,
                             router: router,
                             targetRegistry: targetRegistry,
-                            fileReader: projectFileReader
+                            fileReader: projectFileReader,
+                            countsAsAccess: false
                         )
                     },
                     stopBeforeEachRead: stopBeforeNextRead
@@ -756,8 +807,11 @@ actor LogicProServer {
         dialogPresent: @escaping @Sendable () -> Bool = { false },
         supportBundleExporter: SystemDispatcher.SupportBundleExporter? = nil,
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
-        sagaLiveReadback: SagaLiveReadback = .production
+        sagaLiveReadback: SagaLiveReadback = .production,
+        waitForStartup: Bool = false
     ) -> LogicProServerHandlers {
+        let readiness = startupReadiness
+        let readinessTimeout = startupReadinessTimeout
         let router = self.router
         let cache = self.cache
         let poller = self.poller
@@ -805,6 +859,10 @@ actor LogicProServer {
                    let refusal = SystemDispatcher.setupMIDIKeyCommandsConsentRequiredResult(
                     rawCmdParams?.objectValue ?? [:]
                    ) {
+                    return refusal
+                }
+                if name == ToolID.logicSystem.rawValue, command == "setup_control_surface",
+                   let refusal = SystemDispatcher.setupControlSurfaceConsentRequiredResult(rawCmdParams?.objectValue ?? [:]) {
                     return refusal
                 }
                 // #413: an optional operator override of setup_arm_key's deadline
@@ -891,6 +949,16 @@ actor LogicProServer {
                     )
                 }
 
+                // Retired commands have a dispatcher only to explain their refusal.
+                if waitForStartup, readiness.current == .pending, let fallback, let tool = ToolID(rawValue: name),
+                   OperationHandlerRegistry.notExposedCommands(for: tool).contains(command) {
+                    return await fallback(handlerDependencies, cmdParams)
+                }
+                if waitForStartup, let refusal = await Self.startupNotReadyResult(
+                    tool: name, readiness: readiness, timeout: readinessTimeout
+                ) {
+                    return refusal
+                }
                 if let projectFailure = await TargetRefResolver.validateProjectReference(
                     cmdParams,
                     targetRegistry: targetRegistry,
@@ -982,7 +1050,7 @@ actor LogicProServer {
                 // as tool calls. A live-route-backed read on a wedged Logic
                 // session must return a typed operation_timeout body, never leave
                 // the client with no JSON-RPC response.
-                try await Self.runResourceReadWithDeadline(
+                let result = try await Self.runResourceReadWithDeadline(
                     uri: params.uri, livenessProbe: LogicLivenessProbe.liveWindowOnly,
                     cpuObserver: LogicCPUObserver.shared
                 ) {
@@ -996,9 +1064,16 @@ actor LogicProServer {
                             // #1565: wake the guarded background loop and wait for its track
                             // commit; never an unguarded cycle, never one left queued.
                             _ = await poller.awaitPassiveTracksRefresh(timeoutNs: 8_000_000_000)
+                        },
+                        populateColdMixer: { [poller] in
+                            _ = await poller.awaitPassiveTracksRefresh(section: .mixer, timeoutNs: 8_000_000_000)
                         }
                     )
                 }
+                if params.uri == "logic://project/info", let path = Self.sessionPath(from: result) {
+                    await cache.setSessionProject(path)
+                }
+                return result
             },
             listResourceTemplates: { _ in
                 ListResourceTemplates.Result(
@@ -1020,7 +1095,7 @@ actor LogicProServer {
         "\(ToolID.logicSystem.rawValue).saga_execute",
         "\(ToolID.logicSystem.rawValue).saga_cancel",
         "\(ToolID.logicSystem.rawValue).export_support_bundle",
-        // Its consent check lives in the dispatcher and must answer before any refusal here (#1667 review).
+        // Consent is checked before startup and again at dispatch (#1667 review).
         "\(ToolID.logicSystem.rawValue).setup_control_surface",
         // #1696: answering the open dialog is the point; it checks that dialog itself.
         "\(ToolID.logicSystem.rawValue).dialog_respond",
@@ -1337,7 +1412,7 @@ actor LogicProServer {
         // known to reserve its first write at admitMenuChoice().
         let menuRoute: String?
         switch operationID {
-        case .editQuantize, .projectNew, .mixerSetOutputVerified, .mixerSetInputBusVerified,
+        case .projectTempoMode, .editRegionTempo, .editQuantize, .projectNew, .mixerSetOutputVerified, .mixerSetInputBusVerified,
              .mixerSetSendOutputVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified,
              .mixerRemoveAuxBusVerified:
             menuRoute = operationID?.rawValue
@@ -1380,8 +1455,8 @@ actor LogicProServer {
         // MCP mutations even when navigation is disabled; this is exclusive
         // Logic access, not permission to change project or audio state.
         // Retained snapshot lookup never reads Logic or generates a replacement.
-        let freshPopulationRead = tool == "logic_project" && command == "inspect_session"
-            && commandParams["snapshot_id"] == nil
+        let freshPopulationRead = tool == "logic_project" && commandParams["snapshot_id"] == nil
+            && (command == "inspect_session" || (command == "organize_plan" && commandParams["capture_current"] == .bool(true)))
         let selectedRegionEventRead = tool == "logic_midi"
             && (command == "read_selected_region_events" || command == "read_region_events")
         let mutatingCommand = isMutatingCommand(tool: tool, command: command)
@@ -1410,7 +1485,7 @@ actor LogicProServer {
             || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             // OSC stops between rows and shields the inverse of an interrupted apply.
             || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified
-            || (tool == "logic_midi" && ["send_note", "send_chord", "transform_region"].contains(command))
+            || (tool == "logic_midi" && ["send_note", "send_chord", "play_sequence", "transform_region"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
                 extras: ["write_attempted": false, "navigation_performed": false])
@@ -1540,7 +1615,7 @@ actor LogicProServer {
                     callerCancellation.clear()
                     // Invalidate before the gate opens, so no reader or successor sees an
                     // observation taken before this write as current.
-                    if singleStep, race.physicalEffectStarted {
+                    if (singleStep || operationID == .projectTempoMode), race.physicalEffectStarted {
                         await observationCache?.invalidateMutatedObservations()
                     }
                     if let heldClaim { heldMutationGate?.release(heldClaim) }
@@ -1792,7 +1867,7 @@ actor LogicProServer {
             self.now = now
         }
 
-        var physicalEffectStarted: Bool { lock.withLock { physicalStarted } }
+        var physicalEffectStarted: Bool { lock.withLock { physicalStarted || menuChoiceStarted } }
 
         /// Called immediately before every physical effect of a single-step mutation.
         func admitPhysicalEffect() -> Bool {
@@ -2151,9 +2226,7 @@ actor LogicProServer {
     private func registerTools(
         dialogPresent: @escaping @Sendable () -> Bool = { AXLogicProElements.dialogPresent() }
     ) async {
-        let handlers = makeHandlers(dialogPresent: dialogPresent)
-        let readiness = startupReadiness
-        let readinessTimeout = startupReadinessTimeout
+        let handlers = makeHandlers(dialogPresent: dialogPresent, waitForStartup: true)
         await server.withMethodHandler(ListTools.self) { params in
             if let error = Self.invalidCursorError(params.cursor, method: "tools/list") { throw error }
             return await handlers.listTools(params)
@@ -2164,12 +2237,14 @@ actor LogicProServer {
             if let error = Self.toolCallProtocolError(name: params.name, arguments: params.arguments) {
                 throw error
             }
-            if let refusal = await Self.startupNotReadyResult(
-                tool: params.name, readiness: readiness, timeout: readinessTimeout
-            ) {
-                return refusal
+            #if DEBUG
+            let command = params.arguments?["command"]?.stringValue ?? ""
+            return await LanguageTrace.call(command.isEmpty ? params.name : params.name + "." + command) {
+                await handlers.callTool(params)
             }
+            #else
             return await handlers.callTool(params)
+            #endif
         }
     }
 
@@ -2196,6 +2271,16 @@ actor LogicProServer {
         switch outcome {
         case .ready:
             return nil
+        case .reserved:
+            return HonestContract.encodeStateC(
+                error: .channelsExhausted,
+                hint: "Another program has reserved Logic. Nothing was dispatched. Retry after it releases Logic.",
+                extras: subject.merging([
+                    "startup_readiness": "reserved",
+                    "write_attempted": false,
+                    "safe_to_retry": true,
+                ]) { current, _ in current }
+            )
         case .pending:
             return HonestContract.encodeStateC(
                 error: .channelsExhausted,
@@ -2225,6 +2310,7 @@ actor LogicProServer {
     private func registerResources() async {
         let handlers = makeHandlers()
         let subscriptions = self.resourceSubscriptions
+        let cache = self.cache, router = self.router
         await server.withMethodHandler(ListResources.self) { params in
             if let error = Self.invalidCursorError(params.cursor, method: "resources/list") { throw error }
             return await handlers.listResources(params)
@@ -2233,13 +2319,25 @@ actor LogicProServer {
         let readiness = startupReadiness
         let readinessTimeout = startupReadinessTimeout
         await server.withMethodHandler(ReadResource.self) { params in
+            let catalog = readiness.current == .pending ? try ResourceHandlers.catalogRead(uri: params.uri) : nil
+            guard catalog != nil || readiness.current != .pending || ResourceHandlers.hasReadRoute(params.uri) else {
+                throw MCPError.invalidParams("Unknown resource URI: \(params.uri)")
+            }
             // #1911: live state is not readable before bring-up; say so instead of an empty answer.
             if let body = await Self.startupNotReadyBody(
                 subject: ["uri": params.uri], readiness: readiness, timeout: readinessTimeout
             ) {
                 return .init(contents: [.text(body, uri: params.uri, mimeType: "application/json")])
             }
+            if let catalog {
+                await cache.recordToolAccess()
+                return catalog
+            }
+            #if DEBUG
+            return try await LanguageTrace.call(params.uri) { try await handlers.readResource(params) }
+            #else
             return try await handlers.readResource(params)
+            #endif
         }
 
         await server.withMethodHandler(ListResourceTemplates.self) { params in
@@ -2247,8 +2345,23 @@ actor LogicProServer {
             return await handlers.listResourceTemplates(params)
         }
 
+        let registry = self.targetRegistry, reader = self.projectFileReader
         await server.withMethodHandler(ResourceSubscribe.self) { params in
-            try await subscriptions.subscribe(uri: params.uri)
+            let uri = params.uri
+            guard ResourceSubscriptionCatalog.isSubscribable(uri) else {
+                throw MCPError.invalidParams("No publisher for \(uri). Use resources/read instead.")
+            }
+            if let body = await Self.startupNotReadyBody(
+                subject: ["uri": uri], readiness: readiness, timeout: readinessTimeout
+            ) {
+                throw MCPError.internalError(body)
+            }
+            try await subscriptions.subscribe(uri: uri) {
+                try await Self.runResourceReadWithDeadline(uri: uri) {
+                    try await ResourceHandlers.read(uri: uri, cache: cache, router: router,
+                        targetRegistry: registry, fileReader: reader, countsAsAccess: false)
+                }
+            }
             return Empty()
         }
 
@@ -2372,11 +2485,13 @@ actor LogicProServer {
         #endif
         await sagaJournal.clear()
         OperationHandlerRegistry.validate()
-        if let cleanupStartupArtifacts = runtimeOverrides?.cleanupStartupArtifacts {
-            Self.performStartupMaintenance(
-                cleanupOrphans: cleanupStartupArtifacts,
-                recoverModifier: { StuckModifierRecovery.recoverIfNeeded() }
-            )
+        let plan = runtimePlan()
+        try await plan.run()
+    }
+
+    private nonisolated static func maintain(_ overrides: LogicProServerRuntimeOverrides?) {
+        if let overrides {
+            overrides.cleanupStartupArtifacts?()
         } else {
             Self.performStartupMaintenance(
                 cleanupOrphans: {
@@ -2385,8 +2500,6 @@ actor LogicProServer {
                 recoverModifier: { StuckModifierRecovery.recoverIfNeeded() }
             )
         }
-        let plan = runtimePlan()
-        try await plan.run()
     }
 
     /// Tear down the server in the same order that `ServerRuntimePlan.run`
@@ -2397,6 +2510,7 @@ actor LogicProServer {
     /// leaking them on `exit(0)`.
     func stop() async {
         startupReadiness.close()
+        guard startupReadiness.disarm() != nil else { return }
         await sagaJournal.clear()
         if let stopPoller = runtimeOverrides?.stopPoller {
             await stopPoller()
@@ -2414,7 +2528,6 @@ actor LogicProServer {
             await portManager.stop()
         }
         await resourceSubscriptions.clear()
-        await resourceNotifier.reset()
     }
 
     /// The mutating operation still under way, if any (#1565 disconnect drain).
@@ -2440,7 +2553,6 @@ actor LogicProServer {
         await sagaJournal.clear()
         await server.stop()
         await resourceSubscriptions.clear()
-        await resourceNotifier.reset()
     }
 
     /// #1077: the channel the server builds is the one that reads the modal set after a press.
@@ -2465,7 +2577,8 @@ actor LogicProServer {
                     cache: cache,
                     router: router,
                     targetRegistry: targetRegistry,
-                    fileReader: projectFileReader
+                    fileReader: projectFileReader,
+                    countsAsAccess: false
                 )
             }
         ) { uri in
@@ -2484,6 +2597,7 @@ actor LogicProServer {
 
         return ServerRuntimePlan(
             startPorts: {
+                Self.maintain(self.runtimeOverrides)
                 if let startPorts = self.runtimeOverrides?.startPorts {
                     try await startPorts()
                 } else {
@@ -2525,9 +2639,9 @@ actor LogicProServer {
                     await self.registerPrompts()
                 }
             },
-            serve: {
+            serve: { readiness in
                 if let serve = self.runtimeOverrides?.serve {
-                    try await serve()
+                    try await serve(readiness)
                 } else {
                     Log.info(snapshot.startupBanner, subsystem: "server")
                     // #220: serialize stdout frame writes so concurrent large
@@ -2556,7 +2670,6 @@ actor LogicProServer {
                     await poller.stopImmediately()
                 }
                 await self.resourceSubscriptions.clear()
-                await self.resourceNotifier.reset()
             },
             stopChannels: {
                 if let stopChannels = self.runtimeOverrides?.stopChannels {
@@ -2575,7 +2688,8 @@ actor LogicProServer {
             startupError: {
                 StartupError.channelStartupFailed($0)
             },
-            readiness: startupReadiness
+            readiness: startupReadiness,
+            usage: runtimeOverrides == nil ? LogicUseLock() : nil
         )
     }
 
@@ -2686,6 +2800,11 @@ actor ProductionMCUTransport: MCUTransportProtocol {
         MCUTrace.emit(.tx, bytes)
         if status != noErr { Log.warn("MCU MIDIReceived failed with status \(status)", subsystem: "mcu") }
         return status == noErr
+    }
+
+    func unplug() async {
+        port = nil
+        await portManager.removePort(name: "LogicProMCP-MCU-Internal")
     }
 
     func endpointCensus() async -> VirtualMIDIEndpointCensus {

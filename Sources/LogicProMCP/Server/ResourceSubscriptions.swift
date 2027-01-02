@@ -14,32 +14,56 @@ enum ResourceCacheKey: Hashable, Sendable {
 }
 
 actor ResourceSubscriptionRegistry {
-    private var uris = Set<String>()
+    private struct Subscription {
+        let id = UUID()
+        var ready = false
+        var hash: String?
+    }
+    private var subscriptions: [String: Subscription] = [:]
 
-    func subscribe(uri: String) throws {
+    func subscribe(uri: String, baseline: (@Sendable () async throws -> ReadResource.Result)? = nil) async throws {
         guard ResourceSubscriptionCatalog.isSubscribable(uri) else {
-            throw MCPError.invalidParams("Unknown or unsubscribable resource URI: \(uri)")
+            throw MCPError.invalidParams("No publisher for \(uri). Use resources/read instead.")
         }
-        uris.insert(uri)
+        guard subscriptions[uri] == nil else { return }
+        var entry = Subscription()
+        subscriptions[uri] = entry
+        if let baseline, let result = try? await baseline() {
+            entry.hash = try? ResourceContentHasher.hash(result)
+        }
+        // A slow baseline must not revive a subscription removed during the read.
+        guard subscriptions[uri]?.id == entry.id else { return }
+        entry.ready = true
+        subscriptions[uri] = entry
     }
 
     func unsubscribe(uri: String) throws {
         guard ResourceSubscriptionCatalog.isSubscribable(uri) else {
-            throw MCPError.invalidParams("Unknown or unsubscribable resource URI: \(uri)")
+            throw MCPError.invalidParams("No publisher for \(uri). Use resources/read instead.")
         }
-        uris.remove(uri)
+        subscriptions[uri] = nil
     }
 
     func contains(uri: String) -> Bool {
-        uris.contains(uri)
+        subscriptions[uri]?.ready == true
     }
 
     func subscribedURIs() -> Set<String> {
-        uris
+        Set(subscriptions.keys.filter { contains(uri: $0) })
+    }
+
+    func identifier(for uri: String) -> UUID? {
+        contains(uri: uri) ? subscriptions[uri]?.id : nil
+    }
+
+    func changed(uri: String, id: UUID, hash: String) -> Bool {
+        guard subscriptions[uri]?.id == id, subscriptions[uri]?.hash != hash else { return false }
+        subscriptions[uri]?.hash = hash
+        return true
     }
 
     func clear() {
-        uris.removeAll()
+        subscriptions.removeAll()
     }
 }
 
@@ -91,16 +115,18 @@ enum ResourceSubscriptionCatalog {
         ],
     ]
 
-    private static let staticURIs = Set(ResourceProvider.resources.map(\.uri))
-    private static let templateURIs = Set(ResourceProvider.templates.map(\.uriTemplate))
+    private static let published = Set(cacheKeyFanout.filter { key, _ in
+        key != .mcu && key != .regions
+    }.values.flatMap { $0 })
 
     static func isSubscribable(_ uri: String) -> Bool {
-        guard !uri.contains("{"), !uri.contains("}") else { return false }
-        return WorkflowSkillCatalog.resourceRefResolves(
-            uri,
-            staticURIs: staticURIs,
-            templateURIs: templateURIs
-        )
+        guard !uri.isEmpty, !uri.contains("{"), !uri.contains("}"), !uri.contains("?") else { return false }
+        if uri.hasPrefix("logic://tracks/") || uri.hasPrefix("logic://mixer/") {
+            guard let suffix = uri.split(separator: "/").last, let index = Int(suffix), index >= 0 else { return false }
+        }
+        return WorkflowSkillCatalog.resourceRefResolves(uri,
+            staticURIs: published.filter { !$0.contains("{") },
+            templateURIs: published.filter { $0.contains("{") })
     }
 
     static func affectedSubscribedURIs(cacheKeys: [ResourceCacheKey], subscribedURIs: Set<String>) -> [String] {
@@ -116,14 +142,29 @@ enum ResourceSubscriptionCatalog {
 
 enum ResourceContentHasher {
     private static let volatileKeys: Set<String> = [
+        "lastUpdated", "snapshot_id",
         "generated_at",
         "fetched_at",
         "cache_age_sec",
         "mcu_last_feedback_age_ms",
     ]
 
-    static func stableDataHash(fromResourceText text: String) throws -> String {
+    private static let metadata: Set<String> = [
+        "source", "lastSavedAgeSec", "data_source", "osc_echo", "observed_at_unix", "acquisition",
+    ]
+
+    static func hash(_ result: ReadResource.Result) throws -> String? {
+        guard let text = result.contents.first?.text else { return nil }
         let raw = try JSONSerialization.jsonObject(with: Data(text.utf8))
+        if let envelope = raw as? [String: Any], envelope["success"] as? Bool == false { return nil }
+        return try stableDataHash(raw)
+    }
+
+    static func stableDataHash(fromResourceText text: String) throws -> String {
+        try stableDataHash(JSONSerialization.jsonObject(with: Data(text.utf8)))
+    }
+
+    private static func stableDataHash(_ raw: Any) throws -> String {
         let stablePayload: Any
         if let object = raw as? [String: Any], let data = object["data"] {
             stablePayload = strippingVolatileKeys(from: data)
@@ -135,27 +176,22 @@ enum ResourceContentHasher {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func strippingVolatileKeys(from value: Any) -> Any {
+    private static func strippingVolatileKeys(from value: Any, root: Bool = true) -> Any {
         if let object = value as? [String: Any] {
             return object.reduce(into: [String: Any]()) { result, pair in
-                guard !volatileKeys.contains(pair.key) else { return }
-                result[pair.key] = strippingVolatileKeys(from: pair.value)
+                guard !volatileKeys.contains(pair.key), !root || !metadata.contains(pair.key) else { return }
+                result[pair.key] = strippingVolatileKeys(from: pair.value, root: false)
             }
         }
         if let array = value as? [Any] {
-            return array.map(strippingVolatileKeys)
+            return array.map { strippingVolatileKeys(from: $0, root: false) }
         }
         return value
     }
 }
 
 actor ResourceUpdateNotifier {
-    /// True while the server reads a resource for its own notification. Such a read tells the client nothing,
-    /// so it does not move the project that `close` and `save` act on.
-    @TaskLocal static var isPublishing = false
-
     private let registry: ResourceSubscriptionRegistry
-    private var lastHashes: [String: String] = [:]
 
     init(registry: ResourceSubscriptionRegistry) {
         self.registry = registry
@@ -167,7 +203,7 @@ actor ResourceUpdateNotifier {
         cache: StateCache,
         router: ChannelRouter,
         readResource: @Sendable (String, StateCache, ChannelRouter) async throws -> ReadResource.Result = { uri, cache, router in
-            try await ResourceHandlers.read(uri: uri, cache: cache, router: router)
+            try await ResourceHandlers.read(uri: uri, cache: cache, router: router, countsAsAccess: false)
         },
         stopBeforeEachRead: @Sendable () -> Bool = { false },
         notify: @Sendable (String) async throws -> Void
@@ -185,16 +221,13 @@ actor ResourceUpdateNotifier {
             // poller can publish these sections later.
             if stopBeforeEachRead() { return false }
             do {
-                let result = try await Self.$isPublishing.withValue(true) { try await readResource(uri, cache, router) }
+                guard let id = await registry.identifier(for: uri) else { continue }
+                let result = try await readResource(uri, cache, router)
                 // Editing that began during the read may have cut it short (the help-read guard
                 // refuses help reads once it has), so its content is not published.
                 if stopBeforeEachRead() { return false }
-                let hash = try ResourceContentHasher.stableDataHash(
-                    fromResourceText: sharedResourceTextForProduction(result)
-                )
-                guard lastHashes[uri] != hash else { continue }
-                guard await registry.contains(uri: uri) else { continue }
-                lastHashes[uri] = hash
+                guard let hash = try ResourceContentHasher.hash(result) else { continue }
+                guard await registry.changed(uri: uri, id: id, hash: hash) else { continue }
                 do {
                     try await notify(uri)
                 } catch {
@@ -205,14 +238,5 @@ actor ResourceUpdateNotifier {
             }
         }
         return true
-    }
-
-    func reset() {
-        lastHashes.removeAll()
-    }
-
-    private func sharedResourceTextForProduction(_ result: ReadResource.Result) -> String {
-        guard let content = result.contents.first else { return "" }
-        return content.text ?? ""
     }
 }

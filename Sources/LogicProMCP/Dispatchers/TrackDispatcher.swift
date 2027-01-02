@@ -4,7 +4,10 @@ import MCP
 struct TrackDispatcher: OperationTraceDispatching {
     /// The automation modes `set_automation` takes; the operation registry's parameter contract
     /// reads the same list (#957).
-    static let automationModes = ["read", "write", "touch", "latch", "trim"]
+    /// Not `trim`: in Logic that is a switch over Touch, Latch and Write, which then read `T-Touch`. Pressed in Read it
+    /// turns on and the strip still says Read (measured on 13.0.1, measure_automation_trim.py).
+    static let automationModes = ["read", "write", "touch", "latch"]
+    static let trimIsNoMode = "; Trim is a switch over touch, latch and write, not a mode: turn it on in the strip's automation menu in Logic"
 
     // Keeps dispatcher cases auditable against the registry so fallback cannot bypass strict validation.
     static let handledCommands: Set<String> = OperationRegistry.commands(for: .logicTracks)
@@ -34,7 +37,7 @@ struct TrackDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_tracks",
-        description: "Track actions in Logic Pro. set_color_verified requires a track target_ref from inspect_session with tracks and color, color and expected_before (1-96), confirmed: true and save: true. It saves the caller’s clean open project once to verify the edit. Commands: set_color_verified, select, create_audio, create_instrument, create_drummer, create_external_midi, delete, duplicate, rename, mute, solo, arm, arm_only, record_sequence, sort_verified, stack, set_automation, set_instrument, set_input_monitoring, list_library, scan_library, resolve_path, scan_plugin_presets. Params: stack -> { action: read|create|flatten, kind?: folder|summing (create), indices?: [Int] (create; visible track indices, same nesting level, names unique in the project), stack_index?: Int (stack main track, flatten) }; read returns every track's stack header, depth, kind and members (read by toggling each stack's Mixer Track Stack switch and back; the Mixer must show the strips); every write re-reads membership; summing stacks and unreadable kinds refuse flatten before any change; adding or removing single members is not offered (Logic has no command for it); set_input_monitoring -> { enabled: Bool (required), index: Int (≥0) + expected_name: String, or target_ref } or { enabled, target_ref }, read back from the track header;  select -> { index: Int } or { name: String }; rename -> { name: String, index: Int (≥0) } or, by default (disable with LOGIC_MCP_ADR002_TARGET_REF=0), { name: String, target_ref: String, index?: Int }; when the kill-switch is set, supplying target_ref fails closed with target_ref_unavailable; omit it to use index; mute/solo/arm/arm_only/set_automation/set_instrument ALL require explicit { index: Int (≥0) }; mute/solo/arm -> also { enabled: Bool }; arm_only disarms all others + arms target, returns error on partial disarm failure; record_sequence -> { bar?: Int (default 1), notes: \"pitch,offsetMs,durMs[,vel[,ch]];...\" (BREAKING since v3.1.6: optional `ch` field is 1-based, range 1..16 — pre-v3.1.6 was 0-based; whole-parse-fail on any invalid segment; SMF end <= 3,600,000 ms), tempo?: Float, target_track?: Int, target_expected_name?: String } (target_track + target_expected_name: move the imported region from its new track onto that existing Software Instrument track with Logic's own Edit > Move > To Focused Track, clipboard untouched (index corroborated by name, refused before import if it does not match, is itself a GM lane, or already has a region between bar 1 and the end of the take, a second take included), verify it by region readback, and report the emptied new track for an explicit tracks.delete; single-channel sequences only) SMF-import path: generates a Standard MIDI File server-side, forces playhead to bar 1, imports via AX menu — byte-exact timing, creates a new track each call, then verifies the imported region by AX readback. Successful responses include `created_track`, `target_track_index`, `target_track_name`, `region_name`, `start_bar`, `end_bar`, `note_count`, and `verify_source`; structured error JSON distinguishes `import_failure`, `audibility_unverified`, `import_unverified`, `wrong_track_import`, `timing_mismatch`, and `unreadable_readback`. sort_verified -> { criterion: midi_channel|audio_channel|output_channel|instrument_name|track_name|used|creation_date, expected_order: [unique track_ref values from logic://tracks], confirmed: true }; the caller supplies the complete reference order implied by the requested criterion so the after-read can reject a wrong sort rather than treating any order change as success. A correctly already-sorted project remains State B because a no-op cannot prove the menu command ran. If Logic imports GM Device / External MIDI lanes, record_sequence fails closed instead of promoting region readback to audible success. v3.0.8 REMOVED the internal instrument auto-load: response always carries `\"instrument\":\"not-attempted\"`; callers that want a specific patch must follow up with explicit `set_instrument` on a Software Instrument track. The legacy `instrument_path` param is accepted for wire compat but ignored (surfaces as `\"ignored:<path>\"` in the response) — see CHANGELOG v3.0.8 for why the inline auto-load was unsafe (could load the wrong track's patch, corrupting a pre-existing track); create_* -> {}; delete/duplicate -> { index: Int, expected_name: String } (PRD-007 index binding: delete, duplicate and set_instrument are `corroborated` — a bare index is REFUSED with index_binding_corroboration_required; supply expected_name (the track name you expect at that index, corroborated against the live header and required to be unique) or a target_ref instead; expected_name + target_ref together is invalid_params; every binding failure is pre-write with write_attempted:false. Logic deletes and duplicates whatever is selected when its menu item is pressed and offers no command that names a track: name and sole selection are read right before the one press (read_to_press_ms says how long before), and a selection changed by someone else in that moment would make Logic act on that track; the answer then is State B and names the track that went (deleted_tracks), and logic_edit undo brings it back. Deleting an open track stack deletes its member tracks too and names them; a folded one is refused); set_automation -> { mode: read|write|touch|latch|trim } (independent readback required for State A); set_instrument -> { path: String, expected_name: String } or { category: String, preset: String, expected_name: String } — path mode preferred and only `resolve_path` results with kind=`leaf` and loadable=true are valid apply candidates; scan_library -> {} (lists Logic's Instrument `.patch` files on disk, user and app bundle, with Panel-taxonomy remap; Logic is not touched); resolve_path -> { path: String } cache-backed read-only classifier returning kind/source/loadable; scan_plugin_presets -> { submenuOpenDelayMs?: Int } or { mode: \"disk\", plugin: settings folder name such as \"Channel EQ\" } (reads factory and user .pst files from disk with no plug-in window; State B when a folder walk stopped early; folder names are English in every Logic language); list_library -> { mode?: \"ax\"|\"disk\" } (disk lists the factory Library from disk, no panel). ADR-002 (on by default; disable with LOGIC_MCP_ADR002_TARGET_REF=0): select, delete, duplicate, mute, solo, arm, arm_only, set_automation, and set_instrument ALSO accept a session-stable { target_ref: String } (a trk_… value from the logic://tracks resource) in place of the explicit index; when both target_ref and index are supplied they must agree or the op fails closed (stale_target_reference); when the kill-switch is set, any supplied target_ref fails closed with target_ref_unavailable; omit target_ref to use the explicit index path.",
+        description: "Track actions in Logic Pro. set_color_verified accepts target_ref from inspect_session with tracks and color, color and expected_before (1-96), or colors (1-128 such entries). Requires confirmed: true and save: true. Matching colors need no save. Commands: set_color_verified, select, create_audio, create_instrument, create_drummer, create_external_midi, delete, duplicate, rename, mute, solo, arm, arm_only, record_sequence, sort_verified, stack, set_automation, set_instrument, set_input_monitoring, list_library, scan_library, resolve_path, scan_plugin_presets. Params: stack -> { action: read|create|flatten|move|add|remove, name?: String (create), after_index?: Int and confirmed: true (move), kind?: folder|summing (create), indices?: [Int] (create or move; visible track indices, same nesting level), stack_index?: Int (stack main track, flatten) }; read returns every track's stack header, depth, kind and members (read by toggling each stack's Mixer Track Stack switch and back; the Mixer must show the strips); every write re-reads membership; summing stacks and unreadable kinds refuse flatten before any change; add and remove take stack_index, visible indices, confirmed:true and save:true to replace a saved folder without automation; set_input_monitoring -> { enabled: Bool (required), index: Int (≥0) + expected_name: String, or target_ref } or { enabled, target_ref }, read back from the track header;  select -> { index: Int } or { name: String } (exact case-sensitive match after trimming, otherwise case-insensitive substring, ties refused); rename -> { name: String, index: Int (≥0) } or, by default (disable with LOGIC_MCP_ADR002_TARGET_REF=0), { name: String, target_ref: String, index?: Int }; when the kill-switch is set, supplying target_ref fails closed with target_ref_unavailable; omit it to use index; mute/solo/arm/arm_only/set_automation/set_instrument ALL require explicit { index: Int (≥0) }; mute/solo/arm -> also { enabled: Bool }; arm_only disarms all others + arms target, returns error on partial disarm failure; record_sequence -> { bar?: Int (default 1), notes: \"pitch,offsetMs,durMs[,vel[,ch]];...\" (BREAKING since v3.1.6: optional `ch` field is 1-based, range 1..16 — pre-v3.1.6 was 0-based; whole-parse-fail on any invalid segment; SMF end <= 3,600,000 ms), tempo?: Float, target_track?: Int, target_expected_name?: String } (target_track + target_expected_name: move the imported region from its new track onto that existing Software Instrument track with Logic's own Edit > Move > To Focused Track, clipboard untouched (index corroborated by name, refused before import if it does not match, is itself a GM lane, or already has a region between bar 1 and the end of the take, a second take included), verify it by region readback, and report the emptied new track for an explicit tracks.delete; single-channel sequences only) SMF-import path: generates a Standard MIDI File server-side, forces playhead to bar 1, imports via AX menu — byte-exact timing, creates a new track each call, then verifies the imported region by AX readback. Successful responses include `created_track`, `target_track_index`, `target_track_name`, `region_name`, `start_bar`, `end_bar`, `note_count`, and `verify_source`; structured error JSON distinguishes `import_failure`, `audibility_unverified`, `import_unverified`, `wrong_track_import`, `timing_mismatch`, and `unreadable_readback`. sort_verified -> { criterion: midi_channel|audio_channel|output_channel|instrument_name|track_name|used|creation_date, expected_order: [unique track_ref values from logic://tracks], confirmed: true }; the caller supplies the complete reference order implied by the requested criterion so the after-read can reject a wrong sort rather than treating any order change as success. A correctly already-sorted project remains State B because a no-op cannot prove the menu command ran. If Logic imports GM Device / External MIDI lanes, record_sequence fails closed instead of promoting region readback to audible success. v3.0.8 REMOVED the internal instrument auto-load: response always carries `\"instrument\":\"not-attempted\"`; callers that want a specific patch must follow up with explicit `set_instrument` on a Software Instrument track. The legacy `instrument_path` param is accepted for wire compat but ignored (surfaces as `\"ignored:<path>\"` in the response) — see CHANGELOG v3.0.8 for why the inline auto-load was unsafe (could load the wrong track's patch, corrupting a pre-existing track); create_* -> {}; delete/duplicate -> { index: Int, expected_name: String } (PRD-007 index binding: delete, duplicate and set_instrument are `corroborated` — a bare index is REFUSED with index_binding_corroboration_required; supply expected_name (the track name you expect at that index, corroborated against the live header and required to be unique) or a target_ref instead; expected_name + target_ref together is invalid_params; every binding failure is pre-write with write_attempted:false. Logic deletes and duplicates whatever is selected when its menu item is pressed and offers no command that names a track: name and sole selection are read right before the one press (read_to_press_ms says how long before), and a selection changed by someone else in that moment would make Logic act on that track; the answer then is State B and names the track that went (deleted_tracks), and logic_edit undo brings it back. Deleting an open track stack deletes its member tracks too and names them; a folded one is refused); set_automation -> { mode: read|write|touch|latch|trim } (independent readback required for State A); set_instrument -> { path: String, expected_name: String } or { category: String, preset: String, expected_name: String } — path mode preferred and only `resolve_path` results with kind=`leaf` and loadable=true are valid apply candidates; scan_library -> {} (lists Logic's Instrument `.patch` files on disk, user and app bundle, with Panel-taxonomy remap; Logic is not touched); resolve_path -> { path: String } cache-backed read-only classifier returning kind/source/loadable; scan_plugin_presets -> { submenuOpenDelayMs?: Int } or { mode: \"disk\", plugin: settings folder name such as \"Channel EQ\" } (reads factory and user .pst files from disk with no plug-in window; State B when a folder walk stopped early; folder names are English in every Logic language); list_library -> { mode?: \"ax\"|\"disk\" } (disk lists the factory Library from disk, no panel). ADR-002 (on by default; disable with LOGIC_MCP_ADR002_TARGET_REF=0): select, delete, duplicate, mute, solo, arm, arm_only, set_automation, and set_instrument ALSO accept a session-stable { target_ref: String } (a trk_… value from the logic://tracks resource) in place of the explicit index; when both target_ref and index are supplied they must agree or the op fails closed (stale_target_reference); when the kill-switch is set, any supplied target_ref fails closed with target_ref_unavailable; omit target_ref to use the explicit index path.",
         inputSchema: commandParamsToolSchema(commandDescription: "Track command to execute")
     )
 
@@ -107,7 +110,8 @@ struct TrackDispatcher: OperationTraceDispatching {
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
         // #1704: `arm_only`'s live Arrange read (name and arm state per row). Nil by default so
         // the deterministic suite never reaches into live AX; production wires the real reader.
-        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil
+        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil,
+        replaceFolder: @escaping @Sendable (Int, [Int], String, Bool, ChannelRouter) async -> ChannelResult = TrackStackEngine.replaceFolder
     ) async -> CallTool.Result {
         let needsSelection = ["rename", "delete", "duplicate", "set_instrument", "set_color_verified"].contains(command)
         let logic = (await router.channel(.accessibility) as? AccessibilityChannel)?.selectionRuntime
@@ -116,8 +120,16 @@ struct TrackDispatcher: OperationTraceDispatching {
             await ControlSelection.withSelectionLoan(enabled: needsSelection || (selecting && command == "arm_only"), onFailure: mixerReturnFailed) {
                 await dispatchTrack(command: command, params: params, router: router, cache: cache,
                                     targetRegistry: targetRegistry, dialogPresent: dialogPresent,
-                                    liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms)
+                                    liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms,
+                                    replaceFolder: replaceFolder)
             }
+        }
+        // A refusal can precede the menu command and its strip observation.
+        if command == "duplicate" || command.hasPrefix("create_"),
+           case .text(let raw, _, _) = result.content.first, var body = decodedJSONObject(raw),
+           body["type_verified"] == nil {
+            body["type_verified"] = false
+            return toolTextResult(HonestContract.jsonString(body), isError: result.isError ?? false)
         }
         // Project and target resolution can refuse before the colour writer runs.
         guard command == "set_color_verified", case .text(let raw, _, _) = result.content.first,
@@ -127,66 +139,120 @@ struct TrackDispatcher: OperationTraceDispatching {
         return toolTextResult(HonestContract.jsonString(body), isError: true)
     }
 
+    static func colorInverse(refs: [String], entries: [SavedTrackColor.Writer.Entry],
+                             observations: [Int: Int]) -> [[String: Any]]? {
+        var inverse: [[String: Any]] = []
+        for (ref, entry) in zip(refs, entries) {
+            guard let observed = observations[entry.index], SavedTrackColor.palettePosition(observed) != nil else { return nil }
+            if observed != entry.expected {
+                inverse.append(["target_ref": ref, "color": entry.expected, "expected_before": observed])
+            }
+        }
+        return inverse.isEmpty ? nil : inverse
+    }
+
     private static func setColorVerified(
         params: [String: Value], router: ChannelRouter, cache: StateCache, targetRegistry: TargetRegistry?,
         liveTrackName: (@Sendable (Int) -> String?)?, liveTrackNames: (@Sendable () -> [Int: String]?)?, traceID: TraceID?
     ) async -> CallTool.Result {
-        guard case .string(let ref)? = params["target_ref"],
-              case .int(let color)? = params["color"], case .int(let expected)? = params["expected_before"],
-              case .bool(true)? = params["confirmed"], case .bool(true)? = params["save"],
-              SavedTrackColor.palettePosition(color) != nil, SavedTrackColor.palettePosition(expected) != nil, color != expected else {
-            return toolInvalidParamsResult("Supply target_ref, distinct color and expected_before (1-96), confirmed: true and save: true to save your open project once.")
+        let batch = params["colors"] != nil
+        let rows = params["colors"]?.arrayValue ?? [.object(params)]
+        guard params["confirmed"] == .bool(true), params["save"] == .bool(true),
+              !batch || (params["colors"]?.arrayValue != nil && (1...128).contains(rows.count)
+                && ["target_ref", "color", "expected_before"].allSatisfy({ params[$0] == nil })) else {
+            return toolInvalidParamsResult("Supply one track or 1–128 colors, confirmed: true and save: true.")
         }
-        switch await TargetRefResolver.resolveMutationIndex(
-            params, targetRegistry: targetRegistry, cache: cache, operation: "track.set_color_verified",
-            invalidIndexResult: toolInvalidParamsResult("A track target_ref is required"),
-            liveTrackName: liveTrackName, liveTrackNames: liveTrackNames
-        ) {
-        case .failure(let result): return result
-        case .success(let resolved):
-            guard let name = resolved.binding?.descriptor.trackName, let path = await cache.getProject().filePath,
-                  let binding = await cache.savedColorBinding(ref) else {
-                return toolStateCResult(.staleSnapshot, hint: "Inspect the clean project with tracks and color first.",
-                                        extras: ["write_attempted": false])
+        var refs: [String] = [], entries: [SavedTrackColor.Writer.Entry] = [], bad: [Int] = []
+        for (i, value) in rows.enumerated() {
+            guard let row = value.objectValue, case .string(let ref)? = row["target_ref"],
+                  case .int(let color)? = row["color"], case .int(let expected)? = row["expected_before"],
+                  SavedTrackColor.palettePosition(color) != nil, SavedTrackColor.palettePosition(expected) != nil,
+                  !refs.contains(ref), !batch || Set(row.keys) == ["target_ref", "color", "expected_before"] else {
+                bad.append(i)
+                continue
             }
-            let index = resolved.index
-            let writer = SavedTrackColor.Writer(reader: .live, select: {
-                let result = await selectBoundTrack(index: index, boundName: name, router: router,
-                                                    liveTrackNames: liveTrackNames, traceID: traceID)
-                return channelResultIsVerified(result)
-            }, selected: { AXLogicProElements.selectedTrackIndices() },
-               press: SavedTrackColor.pressSwatch, save: OfflineProjectEditor.Session.live(router: router).save,
-               clearRegions: SavedTrackColor.clearRegionSelection)
-            let regions = ControlSelection.RegionLoan()
-            regions.capture(.production)
-            let outcome = await writer.apply(path: path, index: index, name: name, binding: binding,
-                                             expected: expected, color: color)
-            let returned = regions.finish()
-            var extras: [String: Any] = ["target_ref": ref, "expected_before": expected, "color": color,
-                "write_attempted": outcome.attempted, "observation": outcome.reason]
+            switch await TargetRefResolver.resolveMutationIndex(
+                row, targetRegistry: targetRegistry, cache: cache, operation: "track.set_color_verified",
+                invalidIndexResult: toolInvalidParamsResult("A track target_ref is required"),
+                liveTrackName: liveTrackName, liveTrackNames: liveTrackNames
+            ) {
+            case .failure(let result):
+                if let path = await cache.getProject().filePath, let binding = await cache.savedColorBinding(ref),
+                   let saved = try? SavedTrackColor.Reader.live.read(path), saved.hidden(binding) {
+                    return toolStateCResult(.staleSnapshot, hint: "Open the stack and inspect the track again.",
+                                            extras: ["invalid_entries": [i], "write_attempted": false])
+                }
+                if !batch { return result }
+                bad.append(i)
+            case .success(let resolved):
+                guard let name = resolved.binding?.descriptor.trackName,
+                      let binding = await cache.savedColorBinding(ref) else {
+                    return toolStateCResult(.staleSnapshot, hint: "Open the stack and inspect tracks and color again.",
+                                            extras: ["invalid_entries": [i], "write_attempted": false])
+                }
+                refs.append(ref)
+                entries.append(.init(index: resolved.index, name: name, binding: binding, expected: expected, color: color))
+            }
+        }
+        guard bad.isEmpty, let first = entries.first else {
+            return toolInvalidParamsResult("Check references and palette indices (1–96).",
+                                           extras: ["invalid_entries": bad, "write_attempted": false])
+        }
+        guard let path = await cache.getProject().filePath else {
+            return toolStateCResult(.staleSnapshot, hint: "Inspect the saved project again.", extras: ["write_attempted": false])
+        }
+        let writer = SavedTrackColor.Writer(reader: .live, select: { indices in
+            if batch || (liveTrackNames?()?.values.filter { $0 == first.name }.count ?? 0) > 1 {
+                return AXTrackStackSurface(runtime: .production).select(rows: indices)
+            }
+            let result = await selectBoundTrack(index: first.index, boundName: first.name, router: router,
+                                                liveTrackNames: liveTrackNames, traceID: traceID)
+            return channelResultIsVerified(result)
+        }, selected: { AXLogicProElements.selectedTrackIndices() },
+           press: SavedTrackColor.pressSwatch, save: OfflineProjectEditor.Session.live(router: router).save,
+           clearRegions: SavedTrackColor.clearRegionSelection)
+        let regions = ControlSelection.RegionLoan()
+        regions.capture(.production)
+        let outcome = await writer.apply(path: path, entries: entries)
+        var extras: [String: Any] = ["write_attempted": outcome.attempted, "observation": outcome.reason,
+            "saves": outcome.saves, "saved": outcome.digest != nil && outcome.saves > 0]
+        extras.merge(regions.finish()) { _, new in new }
+        if batch {
+            extras["colors"] = zip(refs, entries).map { ref, entry -> [String: Any] in
+                ["target_ref": ref, "color": entry.color, "expected_before": entry.expected,
+                 "observed_color": outcome.observations[entry.index] ?? NSNull()]
+            }
+        } else {
+            extras["target_ref"] = refs[0]
+            extras["expected_before"] = first.expected
+            extras["color"] = first.color
             extras["observed_color"] = outcome.observed
-            extras["strip"] = binding.strip
-            extras.merge(returned) { _, new in new }
-            if outcome.verified {
-                extras["source"] = "saved_project"
-                extras["saved"] = true
-                extras["inverse"] = ["target_ref": ref, "color": expected, "expected_before": color,
-                                     "confirmed": true, "save": true] as [String: Any]
-                return toolTextResult(HonestContract.encodeStateA(extras: extras))
-            }
-            if outcome.attempted {
-                return toolTextResult(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
-            }
-            extras["reason"] = outcome.reason
-            return toolStateCResult(.staleSnapshot, hint: outcome.reason, extras: extras)
+            extras["strip"] = first.binding.strip
         }
+        if outcome.attempted, let inverse = colorInverse(refs: refs, entries: entries, observations: outcome.observations) {
+            var undo: [String: Any] = batch ? ["colors": inverse] : inverse[0]
+            undo["confirmed"] = true
+            undo["save"] = true
+            extras["inverse"] = undo
+        }
+        if outcome.verified {
+            extras["source"] = "saved_project"
+            return toolTextResult(HonestContract.encodeStateA(extras: extras))
+        }
+        if outcome.attempted {
+            return toolTextResult(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+        }
+        extras["invalid_entries"] = outcome.invalid
+        extras["reason"] = outcome.reason
+        return toolStateCResult(.staleSnapshot, hint: outcome.reason, extras: extras)
     }
 
     private static func dispatchTrack(
         command: String, params: [String: Value], router: ChannelRouter, cache: StateCache,
         targetRegistry: TargetRegistry?, dialogPresent: @escaping @Sendable () -> Bool,
         liveTrackName: (@Sendable (Int) -> String?)?, liveTrackNames: (@Sendable () -> [Int: String]?)?,
-        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)?
+        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)?,
+        replaceFolder: @Sendable (Int, [Int], String, Bool, ChannelRouter) async -> ChannelResult
     ) async -> CallTool.Result {
         if let projectFailure = await TargetRefResolver.validateProjectReference(
             params,
@@ -300,7 +366,13 @@ struct TrackDispatcher: OperationTraceDispatching {
                         extras: ["operation": "track.select", "requested_name": name, "write_attempted": false]
                     )
                 }
-                let matchingTracks = liveNames.filter { $0.value.localizedCaseInsensitiveContains(name) }
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let exact = liveNames.filter {
+                    !trimmed.isEmpty && $0.value.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+                }
+                let matchingTracks = exact.isEmpty
+                    ? liveNames.filter { $0.value.localizedCaseInsensitiveContains(name) }
+                    : exact
                 if matchingTracks.count > 1 {
                     return toolStateCResult(
                         .ambiguousTargetName,
@@ -346,14 +418,16 @@ struct TrackDispatcher: OperationTraceDispatching {
             let result = await withWriteBoundaryArmed(traceID) {
                 await router.route(operation: "track.\(command)")
             }
-            if result.isSuccess, !channelSuccessIsVerified(result) {
+            let verified = channelSuccessIsVerified(result)
+            if FeatureFlags.adr002TargetRef, result.isSuccess,
+               verified || decodedJSONObject(result.message)?["reason"] as? String == "readback_mismatch" {
+                await targetRegistry?.bumpTopologyGeneration()
+            }
+            if result.isSuccess, !verified {
                 return await finalizeTrace(
                     toolTextResult(result.message, isError: true),
                     traceID: traceID
                 )
-            }
-            if FeatureFlags.adr002TargetRef, result.isSuccess {
-                await targetRegistry?.bumpTopologyGeneration()
             }
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
@@ -452,6 +526,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             )
 
         case "duplicate":
+            let physical: AXTrackBinding.Binding?
             let index: Int
             let resolvedReference: TargetReference?
             let resolvedFingerprint: String?
@@ -469,6 +544,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                 liveTrackNames: liveTrackNames
             ) {
             case .success(let resolved):
+                physical = resolved.binding?.physicalTrack
                 index = resolved.index
                 resolvedReference = resolved.reference
                 resolvedFingerprint = resolved.binding?.observedFingerprint
@@ -488,7 +564,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let traceID = await startTraceIfEnabled(command: command)
             let selectResult = await selectBoundTrack(
-                index: index, boundName: boundName,
+                index: index, boundName: boundName, physical: physical,
                 router: router, liveTrackNames: liveTrackNames, traceID: traceID
             )
             guard selectResult.isSuccess else {
@@ -526,10 +602,12 @@ struct TrackDispatcher: OperationTraceDispatching {
                 ), traceID: traceID)
             }
             // The channel reads name and selection again right before the press and proves the result by them.
-            var result = await router.route(
-                operation: "track.duplicate",
-                params: ["index": String(index), "name": (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
-            )
+            var result = await AXTrackBinding.$current.withValue(physical) {
+                await router.route(
+                    operation: "track.duplicate",
+                    params: ["index": String(index), "name": (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
+                )
+            }
             if result.isSuccess, let selection = decodedJSONObject(selectResult.message)?["observed_region_selection"] {
                 result = result.with(message: HonestContract.addExtras(["observed_region_selection": selection], into: result.message))
             }
@@ -746,8 +824,9 @@ struct TrackDispatcher: OperationTraceDispatching {
                         isArmed: track.isArmed,
                         isInputMonitoring: track.isInputMonitoring,
                         isSelected: track.isSelected,
+                        selectionUnread: track.selectionUnread,
                         levelDB: track.levelDB,
-                        pan: track.pan,
+                        pan: track.pan, panObserved: track.panObserved,
                         automationMode: track.automationMode,
                         color: track.color,
                         placeholder: track.placeholder,
@@ -1214,8 +1293,11 @@ struct TrackDispatcher: OperationTraceDispatching {
                 toolInvalidParamsResult(message, extras: ["operation": "track.stack", "write_attempted": false])
             }
             guard let action = params["action"]?.stringValue,
-                  ["read", "create", "flatten"].contains(action) else {
-                return refuse("stack requires 'action': read, create or flatten")
+                  ["read", "create", "flatten", "move", "add", "remove"].contains(action) else {
+                return refuse("stack requires 'action': read, create, flatten, move, add or remove")
+            }
+            for key in ["confirmed", "save"] where params[key] != nil {
+                guard case .bool? = params[key] else { return refuse("stack '\(key)' must be a boolean") }
             }
             var routed: [String: String] = ["action": action]
             if let raw = params["kind"] {
@@ -1224,7 +1306,17 @@ struct TrackDispatcher: OperationTraceDispatching {
                 }
                 routed["kind"] = kind
             }
-            for key in ["stack_index"] where params[key] != nil {
+            if let value = params["name"] {
+                guard action == "create", case .string(let name) = value else { return refuse("Only create accepts a name.") }
+                if let failure = renameNameFailure(name) { return failure }
+                routed["name"] = name
+            }
+            if action == "move" {
+                guard params["confirmed"] == .bool(true), params["after_index"] != nil,
+                      params["indices"] != nil else { return refuse("move requires indices, after_index and confirmed: true") }
+                routed["confirmed"] = "true"
+            }
+            for key in ["stack_index", "after_index"] where params[key] != nil {
                 guard let value = params[key]?.intValue, value >= 0 else {
                     return refuse("stack '\(key)' must be an integer track index (>= 0)")
                 }
@@ -1238,6 +1330,22 @@ struct TrackDispatcher: OperationTraceDispatching {
                                                    extras: ["operation": "track.stack", "write_attempted": false])
                 }
                 routed["indices"] = ints.map(String.init).joined(separator: ",")
+            }
+            if action == "add" || action == "remove" {
+                guard let index = params["stack_index"]?.intValue, let raw = params["indices"]?.arrayValue,
+                      !raw.isEmpty, Set(raw.compactMap(\.intValue)).count == raw.count else {
+                    return refuse("Use stack_index and distinct visible indices.")
+                }
+                let indices = raw.compactMap(\.intValue)
+                let consent = params["confirmed"] == .bool(true) && params["save"] == .bool(true)
+                let traceID = await startTraceIfEnabled(command: command)
+                let result = await withWriteBoundaryArmed(traceID) {
+                    await replaceFolder(index, indices, action, consent, router)
+                }
+                if decodedJSONObject(result.message)?["write_attempted"] as? Bool != false {
+                    await targetRegistry?.bumpTopologyGeneration()
+                }
+                return await finalizeTrace(toolTextResult(result), traceID: traceID)
             }
             let traceID = await startTraceIfEnabled(command: command)
             let result = await withWriteBoundaryArmed(traceID) {
@@ -1400,7 +1508,8 @@ struct TrackDispatcher: OperationTraceDispatching {
             let mode = stringParam(params, "mode")
             guard Self.automationModes.contains(mode) else {
                 return toolInvalidParamsResult(
-                    "set_automation 'mode' must be one of \(Self.automationModes.joined(separator: ", ")) (got '\(mode)')",
+                    "set_automation 'mode' must be one of \(Self.automationModes.joined(separator: ", ")) (got '\(mode)')"
+                        + (mode == "trim" ? Self.trimIsNoMode : ""),
                     extras: ["operation": "track.set_automation"]
                 )
             }
@@ -1497,8 +1606,15 @@ struct TrackDispatcher: OperationTraceDispatching {
                              "write_attempted": true, "selection_write_attempted": true, "target_mutation_attempted": false]
                 ), traceID: traceID)
             }
-            let result = await withWriteBoundaryArmed(traceID) { [routeParams] in
+            var result = await withWriteBoundaryArmed(traceID) { [routeParams] in
                 await router.route(operation: "track.set_instrument", params: routeParams)
+            }
+            // Selecting the track and loading the patch can each change the region selection: report the whole change.
+            let selecting = decodedJSONObject(selected.message)?["observed_region_selection"] as? [String: Any]
+            if result.isSuccess, var change = selecting {
+                let loading = decodedJSONObject(result.message)?["observed_region_selection"] as? [String: Any]
+                for (key, value) in loading ?? [:] where key.hasSuffix("_after") { change[key] = value }
+                result = result.with(message: HonestContract.addExtras(["observed_region_selection": change], into: result.message))
             }
             if FeatureFlags.adr002TargetRef, channelResultIsVerified(result) {
                 await targetRegistry?.bumpTopologyGeneration()
@@ -1743,6 +1859,7 @@ struct TrackDispatcher: OperationTraceDispatching {
     private static func selectBoundTrack(
         index: Int,
         boundName: String?,
+        physical: AXTrackBinding.Binding? = nil,
         router: ChannelRouter,
         liveTrackNames: (@Sendable () -> [Int: String]?)?,
         traceID: TraceID?
@@ -1761,7 +1878,8 @@ struct TrackDispatcher: OperationTraceDispatching {
             pair.expected.rows == [index] && pair.sample()?.0 == pair.expected
         } ?? (TrackRailSession.selection == nil)
         if let observed, observed.trimmingCharacters(in: .whitespacesAndNewlines) == expected, stillSelected,
-           TrackRailSession.selection == nil || snapshot?.values.filter({ $0 == boundName }).count == 1 { return result }
+           physical.map({ $0.currentIndex() == index }) ??
+            (TrackRailSession.selection == nil || snapshot?.values.filter({ $0 == boundName }).count == 1) { return result }
         var extras = honestContractExtras(from: result.message)
         if TrackRailSession.selection != nil {
             extras["success"] = false

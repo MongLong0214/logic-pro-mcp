@@ -7,7 +7,7 @@ actor StateCache {
     /// refresh on lookup and cannot be looked up in a different cache or project epoch.
     static let sessionCaptureLimit = 8
     static let sessionCaptureByteLimit = 2 * 1024 * 1024
-    static let sessionCaptureLifetimeSeconds = 60
+    static let sessionCaptureLifetimeSeconds = 600
     static let sessionCaptureLifetime: Duration = .seconds(sessionCaptureLifetimeSeconds)
     private struct RetainedSessionReport: Sendable {
         let id: String
@@ -145,6 +145,10 @@ actor StateCache {
         let now = sessionCaptureNow()
         pruneReports(at: now)
         return sessionReports.first { $0.id == id }?.json
+    }
+
+    func remainingSeconds(_ inspection: RetainedInspection) -> Int {
+        max(0, Int(sessionCaptureNow().duration(to: inspection.expiresAt).components.seconds))
     }
 
     func retainedInspection(id: String) -> RetainedInspection? {
@@ -743,6 +747,7 @@ actor StateCache {
                     id: nextIndex,
                     name: "Track \(nextIndex + 1)",
                     type: .unknown,
+                    selectionUnread: true,
                     liveIdentityBacked: false
                 )
             )
@@ -929,7 +934,8 @@ actor StateCache {
             consecutiveEmptyPolls = 0
         }
         let equalPoll = tracks.count == newTracks.count && zip(tracks, newTracks).allSatisfy {
-            Self.sameTrackContent($0, $1) && $0.isSelected == $1.isSelected && $0.selectionReadback == $1.selectionReadback
+            Self.sameTrackContent($0, $1) && $0.selectionUnread == $1.selectionUnread
+                && $0.isSelected == $1.isSelected && $0.selectionReadback == $1.selectionReadback
         }
         if equalPoll {
             sectionRevisions[.tracks, default: 0] += 1
@@ -1003,7 +1009,8 @@ actor StateCache {
         }
         railIdentityUncertain = false
         lastRail = document
-        updateProject(ProjectInfo(name: document.name, filePath: document.path, lastUpdated: Date()))
+        updateProject(ProjectInfo(name: document.name, unsavedChanges: document.unsavedChanges,
+            filePath: document.path, lastUpdated: Date()))
         return (true, applyTrackObservation(rows, ifCurrent: currentVersion(for: .tracks)))
     }
 
@@ -1075,9 +1082,12 @@ actor StateCache {
     func selectOnly(trackAt index: Int) {
         ensureTrackExists(at: index)
         guard tracks.indices.contains(index) else { return }
-        let unchanged = tracks.indices.allSatisfy { tracks[$0].isSelected == ($0 == index) && tracks[$0].selectionReadback == nil }
+        let unchanged = tracks.indices.allSatisfy {
+            !tracks[$0].selectionUnread && tracks[$0].isSelected == ($0 == index) && tracks[$0].selectionReadback == nil
+        }
         for i in tracks.indices {
             tracks[i].isSelected = (i == index)
+            tracks[i].selectionUnread = false
             tracks[i].selectionReadback = nil
         }
         sectionRevisions[.tracks, default: 0] += 1
@@ -1146,8 +1156,10 @@ actor StateCache {
     func updateRegions(
         _ newRegions: [RegionState],
         complete: Bool,
-        ifCurrent observed: ProjectIdentity?
+        ifCurrent observed: ProjectIdentity?,
+        expectedEpoch: UInt64? = nil
     ) -> Bool {
+        if let expectedEpoch, expectedEpoch != projectEpoch || railIdentityUncertain { return false }
         guard currentProjectIdentity() == observed else {
             return false
         }
@@ -1195,9 +1207,10 @@ actor StateCache {
             advanceProjectEpoch()
             clearProjectDependentState()
         }
+        // Saving alone changes the window mark, without invalidating a retained plan.
         let equal = project.name.utf8.elementsEqual(info.name.utf8) && project.filePath == info.filePath
             && project.tempo == info.tempo && project.timeSignature == info.timeSignature
-            && project.sampleRate == info.sampleRate && project.bitDepth == info.bitDepth && project.trackCount == info.trackCount
+            && project.sampleRate == info.sampleRate && project.trackCount == info.trackCount
         project = info
         projectFetchedAt = Date()
         if equal { sectionRevisions[.project, default: 0] += 1 }

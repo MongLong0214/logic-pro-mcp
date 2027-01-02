@@ -55,6 +55,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var unreadOnSecond: String?
     func dropDisplayOnSecondPage(_ name: String) { unreadOnSecond = name }
     private var dropPage = false
+    private var dropReturn = false
+    func loseReturnFromBoundary() { dropReturn = true }
     private var ignoredSteps = 0
     private var overlapEdit: Int?
     private var silentEdit = false
@@ -105,6 +107,15 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func fallSilent(after writes: Int) { silentAfter = writes }
     func forgetWrites() { writes = []; controls = [] }
 
+    /// Logic cuts a long name in the slot and writes it in full for the focused plug-in.
+    private var fullName: String?
+    private var otherInserts: [Int: String] = [:]
+    private var markedSlot: Int?
+    func showFocused(_ name: String, others: [Int: String] = [:], marked: Int? = nil) {
+        fullName = name; otherInserts = others; markedSlot = marked
+        push()
+    }
+
     private var firstOnPage: Int { max(0, min((page - 1) * 16, parameters.count - 16)) }
     private var pageCount: Int { max(1, (parameters.count + 15) / 16) }
     private func visible(_ index: Int) -> Bool { !parameters[index].hiddenInTypes.contains(steps[selected][0]) }
@@ -120,8 +131,9 @@ private actor PluginPagesSurface: OSCSurfaceLink {
         guard shown == 3 else { return }
         emit("/3/trackname", .string(tracks[selected]))
         emit("/3/track#", .string(String(selected + 1)))
-        for slot in 1...reportedSlots { emit("/3/insertname\(slot)", .string(slot == 1 ? insert : "")) }
-        emit("/3/pluginname", .string(focused == 0 ? insert + " (s/s)" : ""))
+        for slot in 1...reportedSlots { emit("/3/insertname\(slot)", .string(slot == 1 ? insert : otherInserts[slot] ?? "")) }
+        emit("/3/pluginname", .string(focused == 0 ? fullName ?? insert + " (s/s)" : ""))
+        for slot in 0..<12 { emit("/3/mInsertEdit/\(12 - slot)/1", .float(slot == markedSlot ?? focused ? 1 : 0)) }
         emit("/3/page#", .string(String(page)))
         for slot in 1...16 {
             let index = firstOnPage + slot - 1
@@ -197,7 +209,9 @@ private actor PluginPagesSurface: OSCSurfaceLink {
             if ignoredSteps > 0 { ignoredSteps -= 1; return true }
             if let index = overlapEdit { steps[selected][index] = 7; overlapEdit = nil }
             page = min(pageCount, page + 1)
-        case "/3/page-": page = max(1, page - 1)
+        case "/3/page-":
+            if dropReturn && page == pageCount { dropPage = true }
+            page = max(1, page - 1)
         default:
             if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]) { focused = 12 - row; windowClosed = false }
         }
@@ -248,6 +262,149 @@ private let unknownPlugin = (1...20).map { PluginPagesSurface.Parameter(name: "P
 @Suite("#955: all parameters of one insert, a confirmed list, and its undo")
 struct Issue955ParameterListTests {
     // MARK: Read
+
+    private func largeSurface(_ count: Int) -> PluginPagesSurface {
+        let texts = (0...10).map { "\($0).0 dB" }
+        return PluginPagesSurface(insert: "Phat FX", parameters: (1...count).map {
+            PluginPagesSurface.Parameter(name: "P\($0)", texts: texts)
+        })
+    }
+
+    @Test("#2066: a clamped fortieth page or an exact multiple of sixteen", arguments: [633, 128, 256])
+    func longWalk(_ count: Int) async throws {
+        let fake = largeSurface(count)
+        let read = body(await listChannel(fake).execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        let rows = try #require(read["parameters"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["position"] as? Int } == Array(1...count))
+        #expect(read["state"] as? String == "A")
+        #expect(read["pages_read"] as? Int == (count + 15) / 16)
+        #expect(read["end_proof"] as? String == (count == 633 ? "clamped_overlap" : "silent_forward_confirmed_by_round_trip"))
+        #expect(await fake.page == 1)
+    }
+
+    @Test("#2066: an unanswered return does not prove the last full page")
+    func missingReturn() async throws {
+        let fake = largeSurface(128)
+        await fake.loseReturnFromBoundary()
+        let read = body(await listChannel(fake).execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        #expect(read["state"] as? String == "B")
+        #expect(read["pages_read"] as? Int == 8)
+        #expect(read["end_proof"] == nil)
+        #expect(await fake.page == 1)
+    }
+
+    @Test("#2066: keep the prefix and restore page three at either stop", arguments: [false, true])
+    func boundedWalk(_ shortDeadline: Bool) async throws {
+        let fake = largeSurface((OSCChannel.parameterPageLimit + 1) * 16)
+        _ = await fake.send("/3/page+", [])
+        _ = await fake.send("/3/page+", [])
+        let channel = listChannel(fake)
+        let context = OperationTraceContext(deadline: ContinuousClock.now.advanced(by: .seconds(shortDeadline ? 9 : 300)))
+        let result = await OperationTraceContext.$current.withValue(context) {
+            await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
+        }
+        let read = body(result)
+        #expect(read["state"] as? String == "B")
+        let complete = try #require(read["complete"] as? Bool)
+        #expect(!complete)
+        let pages = try #require(read["pages_read"] as? Int)
+        #expect((read["parameters"] as? [[String: Any]])?.count == pages * 16)
+        if shortDeadline {
+            #expect(pages > 3 && pages < OSCChannel.parameterPageLimit)
+            #expect(read["unread_reason"] as? String == "parameter page deadline reached")
+            #expect(await fake.milliseconds() < 9000)
+        } else {
+            #expect(pages == OSCChannel.parameterPageLimit)
+            #expect(read["unread_reason"] as? String == "parameter page limit reached")
+            #expect(await fake.moves.filter { $0 == "/3/page+" }.count == pages + 1)
+        }
+        #expect(await fake.page == 3)
+    }
+
+    @Test("#2066: apply and undo on page twelve")
+    func twelfthPage() async throws {
+        let fake = largeSurface(256)
+        let channel = listChannel(fake)
+        let before = body(await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        let rows = try #require(before["parameters"] as? [[String: Any]])
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "deep", changes: [["param": "P180", "value": 0.7]])))
+        #expect(result["state"] as? String == "A")
+        #expect(await fake.text("P180") == "7.0 dB")
+        let compared = body(await channel.execute(operation: "plugin.get_parameters_verified",
+            params: request("Phat FX", compareTo: rows)))
+        let comparison = try #require(compared["comparison"] as? [String: Any])
+        let changed = try #require(comparison["changed"] as? [[String: Any]])
+        #expect(changed.compactMap { $0["position"] as? Int } == [180])
+        let inverse = body(await channel.execute(operation: "plugin.undo_parameters_verified",
+            params: request("Phat FX", key: "deep")))
+        #expect(inverse["state"] as? String == "A")
+        #expect(await fake.text("P180") == "5.0 dB")
+        #expect(await fake.writes == ["P180", "P180"])
+    }
+
+    private func longNamed(_ cut: String, _ full: String, others: [Int: String] = [:], marked: Int? = nil) async -> PluginPagesSurface {
+        let fake = PluginPagesSurface(insert: cut, parameters: unknownPlugin)
+        await fake.showFocused(full, others: others, marked: marked)
+        return fake
+    }
+
+    // The names as Logic sent them (S-proof-2066 and S10-doctor-2066b, 1 January 2027).
+    @Test("#2066: a name cut in the insert slot is the plug-in Logic names in full",
+          arguments: [("Guitar Rig", "Guitar Rig 7 FX"), ("Ozone 12 Eq", "Ozone 12 Equalizer")])
+    func longName(_ cut: String, _ full: String) async throws {
+        let fake = await longNamed(cut, full + " (m/s)", others: [2: "Channel EQ"])
+        let channel = listChannel(fake)
+        let read = body(await channel.execute(operation: "plugin.get_parameters_verified", params: request(cut)))
+        #expect(read["state"] as? String == "A")
+        #expect((read["parameters"] as? [[String: Any]])?.count == 20)
+        let identity = try #require(read["target_identity"] as? [String: Any])
+        #expect(identity["plugin_id"] as? String == full)
+        #expect(identity["plugin_name"] as? String == full)
+        let applied = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request(cut, key: "long", changes: [["param": "P18", "value": 0.7]])))
+        #expect(applied["state"] as? String == "A")
+        #expect(await fake.text("P18") == "7.0 dB")
+        let undone = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request(cut, key: "long")))
+        #expect(undone["state"] as? String == "A")
+        #expect((undone["target_identity"] as? [String: Any])?["plugin_id"] as? String == full)
+        #expect(await fake.text("P18") == "5.0 dB")
+    }
+
+    @Test("#2066: a cut name that could stand for another plug-in is refused before anything is written", arguments: [
+        ("Guitar Rig", "Guitar Rig 7 FX (m/s)", [2: "Guitar Rig"], nil),       // two inserts with one cut name
+        ("Guitar Rig", "Guitar Rig 7 FX (m/s)", [2: "Guitar Rig 6"], nil),     // the cut name begins another insert's
+        ("Guitar Rig", "Guitar Rig 7 FX (m/s)", [2: "*Guitar"], nil),          // another insert's begins the full one
+        ("Guitar Rig", "Guitar Rig 6 Pro (m/s)", [2: "Channel EQ"], 1),        // the focus is on another insert
+        ("Guitar Rig", "Guitar Amp Pro (m/s)", [:], nil),                      // not the same beginning
+        ("Ozone 12", "Ozone 12 Equalizer (m/s)", [:], nil),                    // under ten characters
+        ("Channel EQ", "Channel EQ Deluxe (m/s)", [:], nil),                   // a name of the built-in list is never a cut one
+    ] as [(String, String, [Int: String], Int?)])
+    func ambiguousCutName(_ cut: String, _ full: String, _ others: [Int: String], _ marked: Int?) async {
+        let fake = await longNamed(cut, full, others: others, marked: marked)
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request(cut, key: "no", changes: [["param": "P18", "value": 0.7]])))
+        #expect(result["error"] as? String == "surface_not_applicable")
+        #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("#2066: the undo of one plug-in does not touch another whose name is cut alike")
+    func undoKeepsTheFullName() async {
+        let fake = await longNamed("Guitar Rig", "Guitar Rig 7 FX (m/s)")
+        let channel = listChannel(fake)
+        let applied = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Guitar Rig", key: "long", changes: [["param": "P18", "value": 0.7]])))
+        #expect(applied["state"] as? String == "A")
+        await fake.showFocused("Guitar Rig 6 FX (m/s)")
+        let refused = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Guitar Rig", key: "long")))
+        #expect(refused["error"] as? String == "stale_target_reference")
+        #expect(refused["target_mismatch_fields"] as? [String] == ["plugin"])
+        #expect(await fake.writes == ["P18"])
+        #expect(await fake.text("P18") == "7.0 dB")
+        await fake.showFocused("Guitar Rig 7 FX (m/s)")
+        let undone = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Guitar Rig", key: "long")))
+        #expect(undone["state"] as? String == "A")
+    }
 
     @Test("An OSC read after re-enable needs fresh feedback even with a complete old cache", arguments: [false, true])
     func readAfterResume(silent: Bool) async throws {

@@ -162,8 +162,8 @@ struct Issue538TrackCreationObservationTests {
     }
 
     @Test("observed_track_type is read from the newly observed header rather than requested menu type",
-          arguments: [TrackType.softwareInstrument, .drummer])
-    func createPublishesObservedHeaderType(requested: TrackType) async throws {
+          arguments: [TrackType.softwareInstrument, .drummer], ["header", "strip", "shared"])
+    func createPublishesObservedHeaderType(requested: TrackType, evidence: String) async throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(620)
         let window = builder.element(621)
@@ -188,6 +188,18 @@ struct Issue538TrackCreationObservationTests {
         builder.setAttribute(existing, kAXDescriptionAttribute as String, "Audio Track")
         builder.setAttribute(createdAudio, kAXRoleAttribute as String, kAXLayoutItemRole as String)
         builder.setAttribute(createdAudio, kAXTitleAttribute as String, "Actually Audio")
+        if evidence != "header" {
+            let strip = builder.element(628), slot = builder.element(629)
+            builder.setChildren(window, [headers, strip])
+            builder.setAttribute(strip, kAXRoleAttribute, kAXLayoutItemRole)
+            builder.setAttribute(strip, kAXHelpAttribute, "Left inspector channel strip")
+            builder.setAttribute(strip, kAXDescriptionAttribute, "Actually Audio")
+            builder.setAttribute(slot, kAXHelpAttribute, "Input slot. Choose the source.")
+            builder.setChildren(strip, [slot])
+            if evidence == "shared" {
+                builder.setAttribute(existing, kAXTitleAttribute, "Actually Audio")
+            }
+        }
         builder.setAttribute(createdAudio, kAXDescriptionAttribute as String, "Audio Track")
         builder.setAttribute(createdAudio, kAXSelectedAttribute as String, true)
         builder.setChildren(menuBar, [trackMenu])
@@ -230,18 +242,30 @@ struct Issue538TrackCreationObservationTests {
         // software-instrument request then hides this newly read Audio header.
         let verified = try #require(envelope["verified"] as? Bool)
         let state = try #require(envelope["state"] as? String)
+        if evidence == "strip" {
+            #expect(!verified)
+            #expect(state == "B")
+            #expect(envelope["reason"] as? String == "readback_mismatch")
+            let retry = try #require(envelope["safe_to_retry"] as? Bool)
+            #expect(!retry)
+            #expect(typeSource == "inspector_channel_strip")
+            return
+        }
         #expect(verified)
         #expect(state == "A")
         let note = envelope["region_note"] as? String
         #expect(note == nil)
         #expect(envelope["observed_region_selection"] == nil)
+        let typeVerified = try #require(envelope["type_verified"] as? Bool)
+        #expect(!typeVerified)
         #expect(observedType == "audio")
         #expect(typeSource == "observed_header")
         #expect(createPresses.current() == 1, "the count-increase seam must be caused by the requested menu press")
     }
 
-    @Test("create confirmation presses the AX-read Create control and never invokes the unchecked Return seam")
-    func createConfirmationUsesBoundCreateButton() async throws {
+    @Test("create confirmation presses the AX-read Create control and never invokes the unchecked Return seam",
+          arguments: ["instrument", "selected", "switch", "stuck", "missing", "ambiguous"])
+    func createConfirmationUsesBoundCreateButton(choice: String) async throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(640)
         let window = builder.element(641)
@@ -287,8 +311,14 @@ struct Issue538TrackCreationObservationTests {
         builder.setAttribute(create, kAXTitleAttribute as String, "Create")
         builder.setAttribute(cancel, kAXRoleAttribute as String, kAXButtonRole as String)
         builder.setAttribute(cancel, kAXTitleAttribute as String, "Cancel")
-        builder.setAttribute(cancel, kAXEnabledAttribute as String, false)
-        builder.setChildren(sheet, [create, cancel])
+        builder.setAttribute(cancel, kAXEnabledAttribute as String, true)
+        let player = builder.element(651)
+        let presses = TrackCreateCounter()
+        builder.setAttribute(player, kAXRoleAttribute as String, kAXRadioButtonRole as String)
+        builder.setAttribute(player, kAXDescriptionAttribute as String, choice == "selected" ? "鼓手" : "Drummer")
+        builder.setAttribute(player, kAXValueAttribute as String, choice == "selected" ? 1 : 0)
+        let choices = choice == "missing" ? [] : (choice == "ambiguous" ? [player, player] : [player])
+        builder.setChildren(sheet, [create, cancel] + choices)
 
         let runtime = builder.makeLogicRuntime(
             appElement: app,
@@ -303,6 +333,15 @@ struct Issue538TrackCreationObservationTests {
                 guard action == (kAXPressAction as String) else { return false }
                 if CFEqual(element, createItem) {
                     menuWasClicked.set()
+                    return true
+                }
+                if CFEqual(element, player) {
+                    presses.increment()
+                    if choice == "switch" { builder.setAttribute(player, kAXValueAttribute as String, 1) }
+                    return true
+                }
+                if CFEqual(element, cancel) {
+                    sheetWasCleared.set()
                     return true
                 }
                 if CFEqual(element, create) {
@@ -322,10 +361,17 @@ struct Issue538TrackCreationObservationTests {
                 canonical: "Software Instrument",
                 variants: ["소프트웨어 악기"],
                 rationale: "fixture menu leaf"),
-            expectedTrackType: .softwareInstrument,
+            expectedTrackType: choice == "instrument" ? .softwareInstrument : .drummer,
             confirmDialog: { uncheckedReturnCalls.increment() },
-            runtime: runtime
+            runtime: runtime, dialogPollDelayNanoseconds: 0
         )
+        if ["missing", "stuck", "ambiguous"].contains(choice) {
+            #expect(!result.isSuccess)
+            #expect(sheetWasCleared.get())
+            #expect(boundCreatePresses.current() == 0)
+            return
+        }
+        #expect(presses.current() == (choice == "switch" ? 1 : 0))
         try #require(result.isSuccess, "expected a bound-confirmation envelope, got: \(result.message)")
         let envelope = try #require(
             try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]
@@ -1217,4 +1263,31 @@ struct Issue538TrackCreationObservationTests {
         #expect(envelope["reconciled_modal_observation"] as? String == "incomplete")
         #expect(menuBarReadFailures.current() > 0, "the unreadable stray-menu scan seam must fire")
     }
+}
+
+@Test func issue2056TrackTypeNeedsStripAndCompleteRegionEvidence() {
+    let read = AccessibilityChannel.newTrackType
+    func player(_ name: String, help: String = "Session Player region.") -> RegionInfo {
+        RegionInfo(name: name, trackIndex: 0, startBar: 1, endBar: 2, kind: "drummer", rawHelp: help)
+    }
+    let midi = player("Drummer - Pop Rock", help: "MIDI region.")
+    #expect(read(.instrumentFamily, .drummer, [midi]).type == .unknown)
+    let named = player("Drummer - Pop Rock", help: "MIDI region. Drummer - Pop Rock")
+    #expect(read(.instrumentFamily, .drummer, [named]).type == .unknown)
+    #expect(read(.type(.audio), .audio, nil).type == .audio)
+    #expect(read(.type(.externalMIDI), .externalMIDI, nil).type == .externalMIDI)
+    #expect(read(.type(.audio), .drummer, nil).mismatch)
+    #expect(read(.instrumentFamily, .softwareInstrument, []).type == .softwareInstrument)
+    #expect(read(.instrumentFamily, .softwareInstrument, [player("Drummer - Pop Rock")]).type == .unknown)
+    #expect(read(.instrumentFamily, .softwareInstrument, nil).type == .unknown)
+    #expect(read(.instrumentFamily, .drummer, [player("Drummer - Pop Rock")]).type == .drummer)
+    #expect(read(.instrumentFamily, .drummer, [player("鼓手 - 流行摇滚")]).type == .drummer)
+    // Logic 13.0.1, 2026-12-30, whole help.
+    let measured = player("Drummer - Pop Rock", help: "Region starts at 12 bars  and ends at 20 bars , Session Player region. "
+        + "A realistic session player performance that you can edit in the Session Player Editor. "
+        + "Control-click and convert to a MIDI region to edit in the Piano Roll Editor. ")
+    #expect(read(.instrumentFamily, .drummer, [measured]).type == .drummer)
+    #expect(read(.instrumentFamily, .drummer, [player("Bass Player - Pop Songwriter")]).type == .unknown)
+    #expect(read(.instrumentFamily, .drummer, []).type == .unknown)
+    #expect(read(.undetermined, .softwareInstrument, []).type == .unknown)
 }

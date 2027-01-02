@@ -118,8 +118,53 @@ struct StripSlotsWithoutHelpTests {
         instrument.insert(["AXGroup", "group content"], at: midi + 1)
         #expect(read(instrument, removingHelp: true) == nil)
         instrument.remove(at: midi + 1)
+        // The MIDI Effects row hidden: measured on 13.0.1 (logic-13-instrument-en-US.json).
         instrument.remove(at: midi)
+        #expect(read(instrument, removingHelp: true) == read(instrument))
+        #expect(!(try #require(read(instrument))).contains(.input))
+        // The instrument's row hidden too: an audio strip whose input is hidden looks the same.
+        instrument.remove(at: midi - 1)
         #expect(read(instrument, removingHelp: true) == nil)
+    }
+
+    // probe_2048_strips.py, Logic 13.0.1: a software instrument's strip with its instrument loaded or empty, the
+    // MIDI Effects or Instrument row hidden, without and with a Compressor.
+    private func instrumentStrips(_ locale: String) throws -> [String: Rows] {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/AX/logic-13-instrument-\(locale).json")
+        return try JSONDecoder().decode([String: Rows].self, from: Data(contentsOf: file))
+    }
+
+    @Test func everyInstrumentStripAgreesWithEnglishHelp() throws {
+        let en = try instrumentStrips("en-US"), it = try instrumentStrips("it-IT")
+        try #require(en.count == 10 && it.count == 5)
+        for (name, rows) in en {
+            let expected = try #require(read(rows))
+            #expect(expected.contains(.output) && expected.contains(.audioEffect) && !expected.contains(.input), "\(name)")
+            #expect(read(rows, removingHelp: true) == expected, "\(name)")
+        }
+        for (name, rows) in it { #expect(read(rows) == read(try #require(en[name])), "\(name)") }
+    }
+
+    @Test func aButtonInTheInstrumentRowIsKnownByItsNameOnly() throws {
+        let strips = try instrumentStrips("en-US")
+        for name in ["empty-hidden before", "empty-shown before", "empty-hidden after_insert"] {
+            var rows = try #require(strips[name])
+            let slot = try #require(rows.firstIndex { $0[1] == "Instrument" })
+            // An input slot whose channel mode is missing.
+            for label in ["Input 1", "Bus 3", "My Synth", ""] {
+                rows[slot][1] = label
+                #expect(read(rows, removingHelp: true) == nil, "\(name) \(label)")
+            }
+            rows[slot][1] = "Inst"      // Spanish
+            #expect(read(rows, removingHelp: true) != nil, "\(name)")
+            rows.insert(rows[slot], at: slot)
+            #expect(read(rows, removingHelp: true) == nil, "\(name) twice")
+        }
+        // A setting may carry the word.
+        var loaded = try #require(strips["loaded-hidden before"])
+        loaded[loaded.count - 1][1] = "Instrument"
+        #expect(read(loaded, removingHelp: true) == read(loaded))
     }
 
     @Test func twoSendsNeedTwoPairedKnobs() throws {

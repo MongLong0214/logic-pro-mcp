@@ -44,14 +44,14 @@ struct EditDispatcher: OperationTraceDispatching {
         description: """
             Editing actions in Logic Pro. \
             Commands: undo, redo, cut, copy, paste, delete, select_all, \
-            split, join, quantize, bounce_in_place, normalize, duplicate, toggle_step_input, \
+            split, join, quantize, region_tempo, bounce_in_place, normalize, duplicate, toggle_step_input, \
             move_to_playhead, rename_region, create_region, write_chord, read_chords. \
             Params by command: \
             split -> {} with LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT set, requires Split Learn and one selected MIDI region at a whole bar in that project; \
-            quantize -> { value: String } ("1/4", "1/8", "1/16", etc.); \
+            region_tempo -> {} reads Flex and Smart Tempo on one selected audio region while stopped. Pass flex (boolean) or smart_tempo (displayed entry) with confirmed: true to change it and receive inverse parameters. quantize -> { value: String } ("1/4", "1/8", "1/16", etc.). The selected regions need to intersect the window. Each changed region takes one Undo. \
             duplicate -> { scope?: "selection" | "all_regions" } defaults to the selection. \
             all_regions requires all tracks and the timeline in view with hidden tracks shown. \
-            Selects all regions if needed, then repeats once. State A requires one verified copy per source; \
+            Selects all regions if needed, then repeats once. A single copy must follow the original at the same length. Several copies return State B. \
             move_to_playhead -> {} moves the SELECTED region to the playhead and verifies it: \
             State A only when the same region (same name, same track) is selected after the move \
             and its start bar landed on the playhead within one bar; State B when the readback is \
@@ -135,6 +135,43 @@ struct EditDispatcher: OperationTraceDispatching {
                 await router.route(operation: "edit.duplicate", params: ["scope": scope])
             }
             return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
+
+        case "region_tempo":
+            var request: [String: String] = [:]
+            if !params.isEmpty {
+                if let flex = params["flex"] {
+                    guard case .bool(let value) = flex else { return toolInvalidParamsResult("flex must be a boolean.") }
+                    request["flex"] = String(value)
+                }
+                if let entry = params["smart_tempo"] {
+                    guard case .string(let title) = entry, !title.isEmpty else {
+                        return toolInvalidParamsResult("smart_tempo must be a non-empty menu entry.")
+                    }
+                    request["smart_tempo"] = title
+                }
+                guard case .bool(true)? = params["confirmed"] else {
+                    return toolInvalidParamsResult("confirmed must be true to change region tempo.")
+                }
+                guard request.count == 1 else {
+                    return toolInvalidParamsResult("Pass exactly one of flex or smart_tempo.")
+                }
+                if let deletion = params["delete_flex_markers"] {
+                    guard case .bool(let allowed) = deletion, request["smart_tempo"] != nil else {
+                        return toolInvalidParamsResult("delete_flex_markers requires smart_tempo and must be a boolean.")
+                    }
+                    request["delete_flex_markers"] = String(allowed)
+                }
+                guard params.count == request.count + 1 else {
+                    return toolInvalidParamsResult("Unknown region_tempo parameter.")
+                }
+                request["confirmed"] = "true"
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = toolTextResult(await router.route(operation: "edit.region_tempo", params: request))
+            if result.structuredContent?.objectValue?["write_attempted"]?.boolValue == true {
+                await recordClaimedWriteBoundary(traceID)
+            }
+            return await finalizeTrace(result, traceID: traceID)
 
         case "quantize":
             var requestedGrid: String?

@@ -61,6 +61,9 @@ extension AccessibilityChannel {
 
     /// Index into `chordNoteSpellings` for "C", "c#", "C♯", "Db", "D♭" …; nil when not a note.
     static func chordNoteIndex(_ text: String) -> Int? {
+        #if DEBUG
+        LanguageTrace.parses("chordNoteIndex", text)
+        #endif
         let t = text.trimmingCharacters(in: .whitespaces)
         guard let first = t.first else { return nil }
         let accidental = t.dropFirst().replacingOccurrences(of: "#", with: "♯").replacingOccurrences(of: "b", with: "♭")
@@ -131,6 +134,9 @@ extension AccessibilityChannel {
 
     /// The chord name inside a group description, through the localized `chord group %@` template.
     static func chordName(fromGroupDescription text: String) -> String? {
+        #if DEBUG
+        LanguageTrace.parses("chordName", text)
+        #endif
         for format in AXLocalePolicy.chordTrackChordGroupFormat.labels {
             let parts = format.components(separatedBy: "%@")
             guard parts.count == 2 else { continue }
@@ -877,10 +883,11 @@ extension AccessibilityChannel {
                     let deadline = Date().addingTimeInterval(ControlBarDisplayMode.positionComponentsTimeout)
                     let interval = ControlBarDisplayMode.positionComponentsPollInterval
                     for _ in 0...Int(ControlBarDisplayMode.positionComponentsTimeout / interval) {
-                        guard !Task.isCancelled, sameWindow(), Date() < deadline else { break }
+                        guard !AXHelpers.controlLookupStopped, sameWindow() else { break }
+                        let last = Date() >= deadline
                         observed = drive.position()
-                        if observed != nil { break }
-                        await sleep(UInt64(interval * 1_000_000_000))
+                        if observed != nil || last { break }
+                        if Date() < deadline { await sleep(UInt64(interval * 1_000_000_000)) }
                     }
                 }
             }

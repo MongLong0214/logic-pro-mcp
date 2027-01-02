@@ -390,7 +390,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: read
+      attestations: write
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -402,9 +404,8 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ needs.resolve-candidate.outputs.run-id }}
-      - name: Preserve matching assets and publish only missing bytes
+      - name: Verify candidate and write accepted summary
         env:
-          GH_TOKEN: ${{ github.token }}
           SUMMARY_SHA: ${{ needs.resolve-candidate.outputs.summary-sha256 }}
           MANIFEST_SHA: ${{ needs.resolve-candidate.outputs.manifest-sha256 }}
           SOURCE_SHA: ${{ needs.resolve-candidate.outputs.source-sha }}
@@ -419,6 +420,25 @@ jobs:
           python3 Scripts/release-verify-candidate.py package \
             --directory candidate --version "$TAG" --source-sha "$SOURCE_SHA" \
             --expected-manifest-sha "$MANIFEST_SHA" --accepted-summary-sha "$SUMMARY_SHA" --summary-out QUALIFICATION-SUMMARY.json
+      # Before anything is public: when this fails there is no release, and the job can be run again.
+      - name: Attest the seven files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            candidate/LogicProMCP
+            candidate/LogicProMCP-macOS-universal.tar.gz
+            candidate/LogicProMCP-macOS-arm64.tar.gz
+            candidate/LogicProMCP.mcpb
+            candidate/RELEASE-METADATA.json
+            candidate/SHA256SUMS.txt
+            QUALIFICATION-SUMMARY.json
+      - name: Preserve matching assets and publish only missing bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY_SHA: ${{ needs.resolve-candidate.outputs.summary-sha256 }}
+          TAG: ${{ needs.resolve-candidate.outputs.version }}
+        run: |
+          set -euo pipefail
           mkdir expected existing
           assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb RELEASE-METADATA.json SHA256SUMS.txt)
           for asset in "${assets[@]}"; do cp "candidate/$asset" "expected/$asset"; done
@@ -484,6 +504,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      attestations: read
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -518,3 +539,21 @@ jobs:
           done
           python3 Scripts/release-verify-candidate.py assets \
             --expected-directory verified --actual-directory published
+      - name: Attestations of the public assets name this tag and commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.resolve-candidate.outputs.source-sha }}
+          TAG: ${{ needs.resolve-candidate.outputs.version }}
+        run: |
+          set -euo pipefail
+          for asset in published/* QUALIFICATION-SUMMARY.json; do
+            for attempt in 1 2 3 4 5; do
+              if gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+                  --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+                  --source-ref "refs/tags/$TAG" --source-digest "$SOURCE_SHA"; then
+                break
+              fi
+              test "$attempt" -lt 5
+              sleep 10
+            done
+          done

@@ -1695,7 +1695,10 @@ enum EventListReadbackCollector {
 
     /// Event-list BBT cells are exactly four ASCII integer groups separated by
     /// single spaces. Time display (`01:00:00:00.00`) cannot satisfy this.
-    private static func bbtValues(_ text: String?) -> [Int64]? {
+    static func bbtValues(_ text: String?) -> [Int64]? {
+        #if DEBUG
+        LanguageTrace.parses("eventListPosition", text ?? "")
+        #endif
         guard let text else { return nil }
         // Position can include one trailing ASCII space. Keep the
         // original description unchanged for comparison and reporting.

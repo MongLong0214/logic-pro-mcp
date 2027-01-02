@@ -31,6 +31,8 @@ _SHARD = P.script_module("ci-test-shard-manifest.py")
 # Stages that drive Logic take the real live lock, at a path no other process uses.
 os.environ["LPM_LIVE_LOCK"] = str(Path(tempfile.mkdtemp()) / "LIVE.lock")
 os.environ.pop("LPM_LIVE_LOCK_INHERITED", None)
+# So is the reservation that a server holds while it uses Logic: a real one made these tests red, and they refused a real one.
+P.script_module("observations/live_lock.py").exclusive.logic_path = lambda: os.environ["LPM_LIVE_LOCK"] + ".logic"
 SPEC = importlib.util.spec_from_file_location("check_readme_notes", SCRIPTS / "check-readme-release-notes.py")
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
@@ -270,6 +272,10 @@ class CutTests(unittest.TestCase):
                 out = git("show", f"{corrected}:{path}").replace("2026-12-26T00:00:00Z", "2026-12-22T00:00:00Z")
                 if out != originals[path]:
                     expected[path] = out
+        # Since 3.25.0 the version stands a second time in this file, as the text that the doctor finds in the executable.
+        for tree, version in ((originals, "3.22.1"), (expected, "3.23.0")):
+            tree[P.SERVER_CONFIG] = tree[P.SERVER_CONFIG].replace(
+                'VERSION=\\(serverVersion)"', f'VERSION={version}"')
         with tempfile.TemporaryDirectory() as tmp:
             self.write_tree(tmp, originals)
             c = ctx("v3.23.0")
@@ -287,7 +293,7 @@ class CutTests(unittest.TestCase):
             "README.md": ["| Server version |", "`v"],
             "Scripts/build_mcpb.py": ["python3 Scripts/build_mcpb.py"],
             "Scripts/install.sh": ["VERSION="],
-            "Sources/LogicProMCP/Server/ServerConfig.swift": ["static let serverVersion"],
+            "Sources/LogicProMCP/Server/ServerConfig.swift": ["static let serverVersion", "static let versionMarker"],
             "Sources/LogicProMCPListing/Listing.swift": ['"version":'],
             "Tests/LogicProMCPTests/LogicProServerTransportTests.swift": [
                 "#expect(snapshot.startupBanner", "#expect(banner", "#expect(snapshot.startupBanner"],
@@ -1635,7 +1641,7 @@ class ResumeTests(unittest.TestCase):
         git(tmp / "a", "push", "-q", "origin", "main")
         c = ctx(root=tmp / "b")
         with mock.patch.object(P, "latest_stable", return_value="v1.2.0"), \
-                mock.patch.object(P, "gh", return_value=cp(0)):
+                mock.patch.object(P, "gh", return_value=cp(0)), mock.patch.object(P, "issues_planned"):
             status, detail = P.stage_preflight(c)
         self.assertEqual(status, "done", detail)
         self.assertEqual(git(tmp / "b", "rev-parse", "HEAD"), git(tmp / "b", "rev-parse", "origin/main"))
@@ -1720,7 +1726,8 @@ class ResumeTests(unittest.TestCase):
         c = ctx("v1.2.0")
         clone = c.work / "site"
         (clone / "app/content").mkdir(parents=True)
-        (clone / "app/content/product-facts.ts").write_text("import './release-facts.json'")
+        notes = clone / "app/content/release-facts.json"
+        notes.write_text('{"version":"1.2.0","fix":"keep me"}')
         commands = []
 
         def git_call(args, cwd, check=True):
@@ -1728,13 +1735,26 @@ class ResumeTests(unittest.TestCase):
             return cp(0, "")  # status --porcelain: nothing to commit, the facts were committed and pushed already
 
         shown = iter([False, True])
-        with mock.patch.object(P, "site_shows", side_effect=lambda v: next(shown)), mock.patch.object(P, "main_file", return_value=CHANGELOG), \
+        with mock.patch.object(P, "site_shows", side_effect=lambda v: next(shown)), mock.patch.object(P, "worktree", return_value=contextlib.nullcontext(REPO)), \
                 mock.patch.object(P, "git", git_call), mock.patch.object(P, "poll", lambda what, probe, **kw: probe()), \
                 mock.patch.object(P, "run", side_effect=lambda argv, **kw: commands.append(argv[0]) or cp(0)):
             status, detail = P.stage_site(c)
         self.assertEqual(status, "done", detail)
         self.assertNotIn("commit", commands)
         self.assertIn("vercel", commands)
+        self.assertEqual(notes.read_text(), '{"version":"1.2.0","fix":"keep me"}')
+        surface = json.loads((notes.parent / "surface-facts.json").read_text())
+        self.assertEqual(surface, dict(version=c.ver, **P.release_notes.surface_counts(REPO)))
+
+    def test_old_site_notes_stop_before_writing(self):
+        c = ctx()
+        content = c.work / "site/app/content"
+        content.mkdir(parents=True)
+        (content / "release-facts.json").write_text('{"version":"1.0.0"}')
+        with mock.patch.object(P, "site_shows", return_value=False), mock.patch.object(P, "git"):
+            with self.assertRaisesRegex(P.Stop, "site-needs-release-notes"):
+                P.stage_site(c)
+        self.assertFalse((content / "surface-facts.json").exists())
 
 
 class StageStateTests(unittest.TestCase):
@@ -2114,6 +2134,75 @@ class DocsTests(unittest.TestCase):
         self.assertNotIn("not yet published", out)
         self.assertIn("`v1.3.0` is the current published stable. The Formula and `server.json` name it", out)
 
+
+
+class IssuesTests(unittest.TestCase):
+    """3.24.0 was public with every issue it had finished still open. A release now ends only with its milestone empty."""
+
+    def world(self, tmp, open_issues, answers=(), comments=None, exists=True, state="open", free=()):
+        calls, left = [], dict(open_issues)
+        c = ctx()
+        c.work = Path(tmp)
+        (c.work / "answers").mkdir()
+        for number, text in dict(answers).items():
+            (c.work / "answers" / f"{number}.md").write_text(text)
+
+        def gh_json(args):
+            url = args[-1]
+            if "/milestones?" in url:
+                return [{"title": "1.2.0", "number": 1, "state": "closed"}] + (
+                    [{"title": "1.3.0", "number": 7, "state": state}] if exists else [])
+            if "milestone=7" in url:
+                return [{"number": n, **extra} for n, extra in left.items()]
+            if "milestone=none" in url:
+                return [{"number": n} for n in free] + [{"number": 99, "pull_request": {}}]
+            return [{"body": b} for b in (comments or {}).get(int(url.split("/issues/")[1].split("/")[0]), [])]
+
+        def gh(args, **_):
+            calls.append(args[:3] if args[0] == "issue" else args[:4])
+            if args[:2] == ["issue", "close"]:
+                left.pop(int(args[2]))
+        return c, calls, mock.patch.multiple(P, gh_json=gh_json, gh=gh, sleep=lambda *_: None)
+
+    def test_each_open_issue_is_answered_and_closed_then_the_milestone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c, calls, patched = self.world(tmp, {5: {}, 6: {}}, {5: "Works now.\n", 6: "Also."}, comments={6: ["Also.\r\n"]})
+            with patched:
+                self.assertEqual(P.stage_issues(c)[0], "done")
+                self.assertEqual(calls, [["issue", "comment", "5"], ["issue", "close", "5"], ["issue", "close", "6"],
+                                         ["api", "-X", "PATCH", f"repos/{P.REPO}/milestones/7"]])
+                self.assertEqual(P.stage_issues(c)[0], "skipped")
+
+    def test_an_issue_without_an_answer_keeps_the_release_unfinished(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c, calls, patched = self.world(tmp, {5: {}, 6: {}, 8: {"pull_request": {}}}, {5: "Works now.", 6: "  \n", 8: "x"})
+            with patched, self.assertRaises(P.Stop) as stop:
+                P.stage_issues(c)
+            self.assertEqual(stop.exception.status, "failed")
+            self.assertIn("still open in milestone 1.3.0: #6, #8", stop.exception.detail)
+            self.assertNotIn("PATCH", str(calls))
+
+    def test_a_version_without_its_milestone_is_refused_before_and_after(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c, _, patched = self.world(tmp, {}, exists=False)
+            with patched:
+                for step in (P.stage_issues, P.issues_planned):
+                    with self.subTest(step=step.__name__), self.assertRaises(P.Stop) as stop:
+                        step(c)
+                    self.assertIn("no milestone 1.3.0", stop.exception.detail)
+
+    def test_an_open_issue_in_the_change_log_needs_a_milestone_before_the_release(self):
+        log = ("## [Unreleased]\n\n- A (#5, #6). See https://x/y/pull/77 and `a#8`.\n\n## [1.2.0] — 2026-01-01\n\n- Old (#7).\n")
+        self.assertEqual(P.changelog_issues(log, "1.3.0"), [5, 6])
+        self.assertEqual(P.changelog_issues(log, "1.2.0"), [7])
+        with tempfile.TemporaryDirectory() as tmp:
+            c, _, patched = self.world(tmp, {}, free=(6, 7))
+            with patched, mock.patch.object(P, "main_file", lambda *_: log), self.assertRaises(P.Stop) as stop:
+                P.issues_planned(c)
+            self.assertIn("names #6, open and in no milestone", stop.exception.detail)
+            c2 = c
+            with self.world(tempfile.mkdtemp(dir=tmp), {}, free=(7,))[2], mock.patch.object(P, "main_file", lambda *_: log):
+                self.assertIsNone(P.issues_planned(c2))
 
 
 class LandPrWaitTests(unittest.TestCase):

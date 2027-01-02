@@ -100,6 +100,7 @@ actor MCUFeedbackParser {
             } else {
                 await cache.updateTrack(at: trackIndex) {
                     $0.isSelected = false
+                    $0.selectionUnread = false
                     $0.selectionReadback = nil
                 }
             }

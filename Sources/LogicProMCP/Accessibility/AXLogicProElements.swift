@@ -419,9 +419,10 @@ enum AXLogicProElements {
 
     /// Identity of one modal element -- dialog window or sheet -- read once.
     static func modalInfo(_ modal: AXUIElement, runtime: Runtime) -> BlockingDialogInfo? {
-        guard case .buttons(let buttons) = titledButtonsRead(of: modal, runtime: runtime.ax) else { return nil }
-        let title = (AXHelpers.getAttribute(modal, kAXTitleAttribute, runtime: runtime.ax) ?? "")
+        guard case .buttons(let buttons) = labeledButtonsRead(of: modal, runtime: runtime.ax) else { return nil }
+        let rawTitle = (AXHelpers.getAttribute(modal, kAXTitleAttribute, runtime: runtime.ax) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty ? dialogStaticTexts(of: modal, runtime: runtime.ax).first ?? "" : rawTitle
         let subrole: String? = AXHelpers.getAttribute(modal, kAXSubroleAttribute, runtime: runtime.ax)
         let role = subrole ?? AXHelpers.getRole(modal, runtime: runtime.ax) ?? (kAXDialogSubrole as String)
         let owningWindow = (mainWindow(runtime: runtime).flatMap {
@@ -598,6 +599,12 @@ enum AXLogicProElements {
         runtime: AXHelpers.Runtime
     ) -> Bool {
         blockingModalFinding(window, runtime: runtime).isBlocking
+    }
+
+    /// The doctor already has the windows. Reuse that observation without
+    /// requesting dialog titles, button labels or a second window census.
+    static func dialogObservation(in windows: [AXUIElement], runtime: AXHelpers.Runtime) -> DialogPresenceReason {
+        summarise(windows.map { blockingModalFinding($0, runtime: runtime) })
     }
 
     private static func isModalGoToPosition(_ window: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
@@ -841,6 +848,12 @@ enum AXLogicProElements {
         collectTitledButtons(of: dialog, runtime: runtime, descendIntoGroups: true)
     }
 
+    /// Some alerts expose button labels only as AXDescription. Keep the title-only
+    /// contract for existing callers that use titles to authorize actions.
+    static func labeledButtonsRead(of dialog: AXUIElement, runtime: AXHelpers.Runtime) -> TitledButtonsRead {
+        collectTitledButtons(of: dialog, runtime: runtime, descendIntoGroups: true, useDescriptions: true)
+    }
+
     /// The dialog's actionable buttons when the whole candidate set was
     /// readable. An unreadable sibling collapses to an empty list so leftover
     /// callers cannot act on a partial set.
@@ -859,7 +872,7 @@ enum AXLogicProElements {
     private static func collectTitledButtons(
         of element: AXUIElement,
         runtime: AXHelpers.Runtime,
-        descendIntoGroups: Bool
+        descendIntoGroups: Bool, useDescriptions: Bool = false
     ) -> TitledButtonsRead {
         let children: [AXUIElement]
         switch AXHelpers.childrenResult(element, runtime: runtime) {
@@ -886,6 +899,7 @@ enum AXLogicProElements {
             case .success(.none):
                 continue
             case .success(.some(let role)) where role == (kAXButtonRole as String):
+                var title = ""
                 switch AXHelpers.getAttributeResult(
                     child, kAXTitleAttribute as String, runtime: runtime
                 ) as Result<String?, AXHelpers.AXStatusError> {
@@ -894,14 +908,18 @@ enum AXLogicProElements {
                         && error.raw != AXError.noValue.rawValue:
                     return .unreadable
                 case .failure, .success(.none):
-                    continue
+                    break
                 case .success(.some(let rawTitle)):
-                    let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !title.isEmpty else { continue }
-                    buttons.append((element: child, title: title))
+                    title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
+                if title.isEmpty && useDescriptions {
+                    title = AXHelpers.getDescription(child, runtime: runtime)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                }
+                if !title.isEmpty { buttons.append((element: child, title: title)) }
             case .success(.some(let role)) where role == (kAXGroupRole as String) && descendIntoGroups:
-                switch collectTitledButtons(of: child, runtime: runtime, descendIntoGroups: false) {
+                switch collectTitledButtons(of: child, runtime: runtime, descendIntoGroups: false,
+                                            useDescriptions: useDescriptions) {
                 case .unreadable:
                     return .unreadable
                 case .buttons(let nested):
@@ -1247,12 +1265,22 @@ enum AXLogicProElements {
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {
-        let groups = AXHelpers.findAllDescendants(
-            of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime
-        )
-        return groups.contains { group in
-            isTrackHeadersGroup(group, runtime: runtime)
-        }
+        trackHeadersLandmark(in: window, runtime: runtime) != nil
+    }
+
+    /// The rail's group, judged where it is met; the Mixer is not entered.
+    static func trackHeadersLandmark(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        let found = AXHelpers.landmark(in: window, role: kAXGroupRole as String, maxDepth: 8, runtime: runtime) { group, description in
+            if isTrackHeadersGroup(group, runtime: runtime) { return .exact }
+            return isMixerLandmark(description) ? .foreign : .none
+        }.element
+        if let found { UndrawnTrackList.remember(found, in: window) }
+        return found ?? UndrawnTrackList.recall(in: window, runtime: runtime)
+    }
+
+    /// The group around Logic's Mixer. No track area is inside it.
+    static func isMixerLandmark(_ description: String?) -> Bool {
+        AXLocalePolicy.mixerNamedElement.containsNormalized(description)
     }
 
     /// Logic exposes the arrange track-header rail as an AXGroup with writable

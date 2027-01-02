@@ -320,6 +320,23 @@ struct ADR002ATargetKindTests {
                 acceptedKinds: [.pluginInsert]
             )
 
+            // #2080: one character copied wrong is a reference that was never given out, not an expired one.
+            guard case .failure(let refused) = await TargetRefResolver.resolveMutationIndex(
+                ["target_ref": .string(String(reference.dropLast()) + (reference.last == "A" ? "B" : "A"))],
+                targetRegistry: registry, cache: cache, operation: "logic_plugins.get_param_verified",
+                invalidIndexResult: toolInvalidParamsResult("target_ref required"), acceptedKinds: [.pluginInsert]
+            ) else {
+                Issue.record("a reference that was never given out must be refused")
+                return
+            }
+            #expect(try object(refused)["error"] as? String == "stale_target_reference")
+            #expect(try object(refused)["hint"] as? String == TargetRefResolver.unknownReferenceHint)
+            let old = TargetDescriptor(trackIndex: 1, trackName: "Old"), other = TargetRegistry()
+            let expired = await other.bind(kind: .track, descriptor: old, fingerprint: old.fingerprint)
+            await other.bumpProjectEpoch()
+            #expect(await other.resolve(expired) == nil)
+            #expect(await other.hasIssued(expired))
+
             guard case .success(let target) = resolved else {
                 Issue.record("fresh inventory plugin_insert_ref must resolve without waiting for the poller")
                 return

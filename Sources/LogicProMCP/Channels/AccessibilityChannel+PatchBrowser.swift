@@ -1,5 +1,38 @@
 import ApplicationServices
 import Foundation
+import os
+
+/// The name Logic shows for a patch file, in the Browser's rows and on a strip's Setting button: the value its Library
+/// keeps under `InsP/<file name>` in `Library.bundle/ContentDatabaseV02.db/<language>.lproj/Item.strings`, for the
+/// language of Logic's menus. In 13.0.1 Simplified and Traditional Chinese translate 7711 and 7717 of the 7728 names
+/// ("Punchy Bottom" is 重击底部 and 寬闊底部); the other eight languages keep the file's name, but for five files that
+/// every language, English too, shows corrected ("Magnetic Degredation" as "Magnetic Degradation"). A file that is
+/// not in the table, one of the user's own, shows its own name.
+enum PatchNames {
+    static let folders = ["en-US": "en", "ko-KR": "ko", "ja-JP": "ja", "de-DE": "de", "es-ES": "es", "fr-FR": "fr",
+                          "it-IT": "it", "pt-BR": "pt", "zh-CN": "zh_CN", "zh-TW": "zh_TW"]
+    private static let read = OSAllocatedUnfairLock<[String: [String: String]]>(initialState: [:])
+
+    /// File name to shown name; nil when the language is unknown or the table cannot be read.
+    static func table(locale: String?, app: String = LogicProTarget.preferredInstalledApplicationPath()) -> [String: String]? {
+        guard let locale, let folder = folders[locale] else { return nil }
+        let path = app + "/Contents/Resources/Library.bundle/ContentDatabaseV02.db/\(folder).lproj/Item.strings"
+        if let known = read.withLock({ $0[path] }) { return known }
+        guard let data = FileManager.default.contents(atPath: path),
+              let strings = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: String] else { return nil }
+        let names = Dictionary(strings.compactMap { key, value in key.hasPrefix("InsP/") ? (String(key.dropFirst(5)), value) : nil },
+                               uniquingKeysWith: { first, _ in first })
+        read.withLock { $0[path] = names }
+        return names
+    }
+
+    /// The order of the Browser's Name column: the standard comparison in the language of Logic's menus, not in the
+    /// server's. Measured on 13.0.1 zh-CN, 2027-01-01: all 5831 names keep Logic's order under zh-Hans (digits by value,
+    /// Han by pinyin, Latin after Han), while the comparison of a Korean Mac descends 2514 times.
+    static func compare(_ a: String, _ b: String, in collation: Locale) -> ComparisonResult {
+        a.compare(b, options: [.caseInsensitive, .numeric, .widthInsensitive, .forcedOrdering], range: nil, locale: collation)
+    }
+}
 
 /// Logic 13's Browser, as far as loading one patch needs it.
 ///
@@ -10,6 +43,27 @@ import Foundation
 /// the track takes the patch's name, unless the user named it: then the track keeps his name, and only the
 /// Setting button of its channel strip shows the patch. A row shows no folder.
 struct PatchBrowser {
+    /// The setting a strip shows: the description of its Setting button. Italian, Portuguese and Traditional Chinese
+    /// Logic publishes no help; there it is the only button after the EQ that is neither the gain reduction meter nor
+    /// a Library indicator (the same order with help in English, 13.0.1, 2027-01-01).
+    static func setting(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> String? {
+        let children = AXHelpers.getChildren(strip, runtime: runtime)
+        let buttons = children.filter { AXHelpers.getRole($0, runtime: runtime) == "AXButton" }
+        let helps = buttons.map { (AXHelpers.getAttribute($0, "AXHelp", runtime: runtime) as String?) ?? "" }
+        var found: [String] = []
+        if helps.contains(where: { !$0.isEmpty }) {
+            found = zip(buttons, helps).filter { AXLocalePolicy.patchBrowserSetting.hasPrefixAny($1) }
+                .map { AXHelpers.getDescription($0.0, runtime: runtime) ?? "" }
+        } else {
+            let names = buttons.map { AXHelpers.getDescription($0, runtime: runtime) ?? "" }
+            guard let eq = names.lastIndex(where: { AXLocalePolicy.mixerEQButton.matches($0, mode: .exactStrict) }) else { return nil }
+            found = names[(eq + 1)...].filter {
+                !AXLocalePolicy.mixerGainReductionMeterControl.matches($0) && !AXLocalePolicy.mixerLibraryIndicator.hasPrefixAny($0)
+            }
+        }
+        return found.count == 1 && !found[0].isEmpty ? found[0] : nil
+    }
+
     let panel: AXUIElement, table: AXUIElement, field: AXUIElement, replaceSwitch: AXUIElement
     private let runtime: AXHelpers.Runtime
 
@@ -226,7 +280,7 @@ struct PatchBrowser {
         return nil
     }
 
-    func exactMatches(_ patch: String, rows: [AXUIElement], ascending: Bool?, scanned: inout Int,
+    func exactMatches(_ patch: String, rows: [AXUIElement], ascending: Bool?, collation: Locale = .current, scanned: inout Int,
                       unreadable: inout Int, permitted: () -> Bool) -> [Int] {
         func read(_ i: Int) -> String? {
             guard permitted() else { return nil }
@@ -251,7 +305,7 @@ struct PatchBrowser {
                     }
                     return matches
                 }
-                let order = value.localizedStandardCompare(patch)
+                let order = PatchNames.compare(value, patch, in: collation)
                 if order == .orderedSame { break }
                 if (order == .orderedAscending) == ascending { low = i + 1 } else { high = i }
             }
@@ -298,6 +352,8 @@ extension AccessibilityChannel {
         ranges: PatchBrowser.Rows = .live,
         readSetting: ((String) -> String?)? = nil,
         readMixerSetting: ((String) -> String?)? = nil,
+        patchNames: [String: String]? = nil,
+        collation: Locale? = nil,
         seconds: Double = 10,
         rebuild: Double = 1.5
     ) async -> ChannelResult {
@@ -314,10 +370,10 @@ extension AccessibilityChannel {
             }
             path = category + "/" + preset
         }
-        guard let parts = LibraryAccessor.parsePath(path), parts.count >= 2, let patch = parts.last else {
+        guard let parts = LibraryAccessor.parsePath(path), parts.count >= 2, let leaf = parts.last else {
             return .error("Invalid 'path': must have at least 2 segments (e.g. 'Bass/Sub Bass' or 'Synthesizer/Bass/Acid Etched Bass')")
         }
-        var extras: [String: Any] = ["operation": operation, "requested_path": path, "requested_patch_name": patch, "write_attempted": false]
+        var extras: [String: Any] = ["operation": operation, "requested_path": path, "requested_patch_name": leaf, "write_attempted": false]
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: error, hint: "\(operation): \(hint)", extras: extras.merging(more) { _, new in new }))
         }
@@ -332,8 +388,18 @@ extension AccessibilityChannel {
         let found = LibraryAccessor.resolvePath(path, in: root)
         guard found.exists else { return refuse(.pathNotInLibrary, "'\(path)' is not in Logic's patch folders", ["next_machine_action": "logic_tracks.scan_library"]) }
         guard found.kind == .leaf else { return refuse(.folderNotPreset, "'\(path)' is a folder, not a patch", ["next_machine_action": "logic_tracks.resolve_path"]) }
+        // Logic shows the patch under its Library's name in the language of its menus and sorts by that language: the
+        // Browser's rows, the search and the Setting are compared with that name, in that order. Two files can show the
+        // same name (33 pairs in Traditional Chinese, 13.0.1).
+        let language = patchNames == nil || collation == nil ? AXLogicProElements.logicUILocaleIdentifier(runtime: runtime) : nil
+        let shownNames = patchNames ?? PatchNames.table(locale: language)
+        let order = collation ?? language.map { Locale(identifier: $0) } ?? .current
+        func compare(_ a: String, _ b: String) -> ComparisonResult { PatchNames.compare(a, b, in: order) }
+        func shown(_ file: String) -> String { shownNames?[file] ?? file }
+        let patch = shown(leaf)
+        if patch != leaf { extras["shown_patch_name"] = patch }
         var twins: [String] = []
-        func collect(_ node: LibraryNode) { if node.kind == .leaf, node.name == patch { twins.append(node.path) }; node.children.forEach(collect) }
+        func collect(_ node: LibraryNode) { if node.kind == .leaf, shown(node.name) == patch { twins.append(node.path) }; node.children.forEach(collect) }
         collect(root.root)
         guard twins.count == 1 else {
             return refuse(.ambiguousTargetName, "\(twins.count) patches are named \"\(patch)\", and Logic's Browser does not show which folder a row is from",
@@ -395,14 +461,7 @@ extension AccessibilityChannel {
         // is selected: Instruments for the lookup by name, the category that is shown for the search.
         let replaceOff = "the Browser's \"replace on selection\" is off or could not be read, and Logic then loads nothing when a patch is selected. Switch it on in the Browser"
         func settingButton(_ strip: AXUIElement) -> String? {
-            let ax = runtime.ax
-            let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
-                guard AXHelpers.getRole(button, runtime: ax) == "AXButton",
-                      let help: String = AXHelpers.getAttribute(button, "AXHelp", runtime: ax) else { return false }
-                return AXLocalePolicy.patchBrowserSetting.hasPrefixAny(help)
-            }
-            guard settings.count == 1 else { return nil }
-            return AXHelpers.getDescription(settings[0], runtime: ax)
+            PatchBrowser.setting(of: strip, runtime: runtime.ax)
         }
         func setting(_ track: String) -> String? {
             let primary: String?
@@ -621,11 +680,11 @@ extension AccessibilityChannel {
                 defer { previous = count }
                 guard permitted(), count >= 4, count == previous,
                       let first = name(1), let last = name(count - 2) else { return false }
-                ascending = first.localizedStandardCompare(last) == .orderedAscending
+                ascending = compare(first, last) == .orderedAscending
                 if saved.key == AXLocalePolicy.patchBrowserName.canonical, let direction = saved.direction, ascending != (direction == AXLocalePolicy.patchBrowserAscending.canonical) { return false }
                 guard let mid = name(count / 2) else { return false }
-                return ascending ? first.localizedStandardCompare(mid) != .orderedDescending && mid.localizedStandardCompare(last) != .orderedDescending :
-                    first.localizedStandardCompare(mid) != .orderedAscending && mid.localizedStandardCompare(last) != .orderedAscending
+                return ascending ? compare(first, mid) != .orderedDescending && compare(mid, last) != .orderedDescending :
+                    compare(first, mid) != .orderedAscending && compare(mid, last) != .orderedAscending
             }
             guard ready else {
                 extras["rows"] = count
@@ -639,7 +698,7 @@ extension AccessibilityChannel {
                     let i = (low + high) / 2
                     guard let value = name(i) else { return nil }
                     if value == wanted { return i }
-                    let order = value.localizedStandardCompare(wanted)
+                    let order = compare(value, wanted)
                     if order == .orderedSame { return nil }
                     if (order == .orderedAscending) == ascending { low = i + 1 } else { high = i }
                 }
@@ -659,7 +718,7 @@ extension AccessibilityChannel {
                 _ = await waitForEffect(0.6, { ranges.count(table) != previousCount })
                 count = ranges.count(table)
                 if count >= 4, let first = name(1), let last = name(count - 2) {
-                    ascending = first.localizedStandardCompare(last) == .orderedAscending
+                    ascending = compare(first, last) == .orderedAscending
                     foundIndex = locate(patch)
                 }
             }
@@ -690,10 +749,15 @@ extension AccessibilityChannel {
                 return await stop("The strip Setting changed before selection", .targetIdentityMismatch)
             }
             if initial == nil || original == nil { extras["setting_unread"] = "The strip Setting was unavailable before selection." }
-            guard let liveName = target(), liveName.utf8.elementsEqual(old.utf8),
-                  let item = currentRow(hit, patch),
+            guard let liveName = target(), liveName.utf8.elementsEqual(old.utf8) else {
+                return await stop("The track names or the selection changed before the patch was selected")
+            }
+            guard let item = currentRow(hit, patch),
                   let retained: Bool = AXHelpers.getAttribute(item, "AXSelected", runtime: ax) else {
-                return await stop("Track or patch changed before selection")
+                extras["rows_found"] = count; extras["rows_now"] = ranges.count(table)
+                extras["replace_on_selection"] = browser.replaces ?? NSNull() as Any
+                extras["row_name"] = name(hit) ?? NSNull() as Any
+                return await stop("The Browser's list changed before the patch was selected")
             }
             if retained {
                 extras["row_already_selected"] = true
@@ -729,7 +793,7 @@ extension AccessibilityChannel {
             extras["observed_track_name"] = (observed as Any?) ?? NSNull()
             if landed {
                 extras["verify_source"] = proof
-                extras["observed_patch_name"] = patch
+                extras["observed_patch_name"] = leaf
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             extras["safe_to_retry"] = false
@@ -825,7 +889,7 @@ extension AccessibilityChannel {
                         let canRestore = attempt == 1 && !foreignFilter && typed.isEmpty && rows.count < originalCount
                         let scanEnd = canRestore ? min(limit, ContinuousClock.now + .milliseconds(800)) : limit
                         var unreadable = 0
-                        hits = browser.exactMatches(patch, rows: rows, ascending: ascending, scanned: &scanned,
+                        hits = browser.exactMatches(patch, rows: rows, ascending: ascending, collation: order, scanned: &scanned,
                                                     unreadable: &unreadable, permitted: { searching() && ContinuousClock.now < scanEnd })
                         let ms = Int((ProcessInfo.processInfo.systemUptime - scanBegan) * 1000)
                         scanLimited = ContinuousClock.now >= scanEnd
@@ -939,7 +1003,7 @@ extension AccessibilityChannel {
         }
         let restored = await restore()
         extras.merge(["write_attempted": true, "select_returned": answered, "via": "browser_row", "verify_source": proof ?? NSNull(),
-                      "observed_patch_name": landed ? patch : NSNull(),
+                      "observed_patch_name": landed ? leaf : NSNull(),
                       "observed_track_name": after.flatMap { $0.names.indices.contains(index) ? $0.names[index] : nil } ?? NSNull(),
                       "browser_restored": restored]) { _, new in new }
         if landed { return .success(HonestContract.encodeStateA(extras: extras)) }

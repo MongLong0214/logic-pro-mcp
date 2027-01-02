@@ -33,7 +33,7 @@ private func doctorV3Runtime(
         if executable == "/usr/bin/xattr" { return .init(exitCode: 1, stdout: "", stderr: "No such xattr") }
         if executable == "/usr/bin/lipo" { return .init(exitCode: 0, stdout: "arm64\n", stderr: "") }
         if executable == "/usr/bin/strings", arguments.count == 2 {
-            return .init(exitCode: 0, stdout: "\(ServerConfig.serverVersion)\n", stderr: "")
+            return .init(exitCode: 0, stdout: "\(ServerConfig.versionMarker)\n", stderr: "")
         }
         if executable == "/opt/homebrew/bin/brew" || executable == "/usr/local/bin/brew" {
             return .init(exitCode: 0, stdout: "logic-pro-mcp \(ServerConfig.serverVersion)\n", stderr: "")
@@ -90,7 +90,7 @@ private func doctorV3Check(_ report: SetupDoctor.Report, _ id: String) throws ->
             if executable == "/usr/bin/xattr" { return .init(exitCode: 1, stdout: "No such xattr", stderr: "") }
             if executable == "/usr/bin/lipo" { return .init(exitCode: 0, stdout: "x86_64 arm64\n", stderr: "") }
             if executable == "/usr/bin/strings", arguments == ["-a", "/opt/homebrew/bin/LogicProMCP"] {
-                return .init(exitCode: 0, stdout: ".1.1.1\n3.5.0\n", stderr: "")
+                return .init(exitCode: 0, stdout: ".1.1.1\n13.0.1\nLOGIC_PRO_MCP_VERSION=3.5.0\n", stderr: "")
             }
             return nil
         }
@@ -184,7 +184,7 @@ func test1655InventoryDeduplicatesHomebrewLinksAndKeepsStaleInstall(prefix: Stri
             commandHandler: { cmd, args in
                 guard cmd == "/usr/bin/strings", let path = args.last else { return nil }
                 scans.append(path)
-                let versions = path == other ? "3.5.0\n" : "\(ServerConfig.serverVersion)\n3.40.1\n"
+                let versions = path == other ? "LOGIC_PRO_MCP_VERSION=3.5.0\n" : "\(ServerConfig.serverVersion)\n3.40.1\n"
                 return .init(exitCode: 0, stdout: versions, stderr: "")
             }
         )
@@ -586,7 +586,7 @@ func test1655InventoryDoesNotExemptAReplacement(_ change: String) throws {
         if executable == "/usr/bin/lipo" { return .init(exitCode: 0, stdout: "arm64\n", stderr: "") }
         if executable == "/usr/bin/strings", arguments.count == 2 {
             stringsCalls[arguments[1], default: 0] += 1
-            return .init(exitCode: 0, stdout: "\(ServerConfig.serverVersion)\n", stderr: "")
+            return .init(exitCode: 0, stdout: "\(ServerConfig.versionMarker)\n", stderr: "")
         }
         if executable == "/opt/homebrew/bin/brew" || executable == "/usr/local/bin/brew" {
             return .init(exitCode: 0, stdout: "logic-pro-mcp \(ServerConfig.serverVersion)\n", stderr: "")

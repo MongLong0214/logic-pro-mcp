@@ -1,6 +1,6 @@
 # Setup
 
-Minimal install and Logic Pro integration guide for Logic Pro MCP v3.24.0.
+Minimal install and Logic Pro integration guide for Logic Pro MCP v3.25.0.
 
 ## Requirements
 
@@ -30,8 +30,8 @@ swift build -c release
 Pinned shell installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.24.0/Scripts/install.sh -o install.sh
-# inspect install.sh, then copy the archive pin from the v3.24.0 release:
+curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.25.0/Scripts/install.sh -o install.sh
+# inspect install.sh, then copy the archive pin from the v3.25.0 release:
 LOGIC_PRO_MCP_SHA256=<sha256 for LogicProMCP-macOS-universal.tar.gz entry> bash install.sh
 ```
 
@@ -66,7 +66,9 @@ Do not point Claude Desktop at a binary downloaded with a web browser: it is qua
 
 ### Multiple server launches
 
-Claude Desktop can launch the same configured MCP server separately for chat and Code/Cowork. Only one process reserves the virtual MIDI port group (CoreMIDI, MCU, Key Commands and Scripter); other processes keep MIDI channels degraded instead of taking a subset of the ports. Check `logic_system health` for ownership failures. A process that did not acquire the group does not automatically take over later: stop competing launches and restart the intended server. Normal CoreMIDI startup/census failures can still degrade the owner. No additional Logic control surface or permission change is needed to resolve a duplicate launch. See [Troubleshooting](TROUBLESHOOTING.md#duplicate-server-launches-and-midi-ownership).
+A new session stays idle through initialization, pings, listings and prompts. The first valid tool call, resource read or subscription starts the poller, Accessibility channels and any enabled OSC surface. MIDI endpoints still open when a command needs them. The first request can take longer while Logic connects. If another program has reserved Logic for exclusive use, the server waits up to 15 seconds, then reports that nothing was sent. Retry in the same session after the reservation ends.
+
+Claude Desktop can launch the same configured MCP server separately for chat and Code/Cowork. Only one process reserves the virtual MIDI port group (CoreMIDI, MCU, Key Commands and Scripter); other processes keep MIDI channels degraded instead of taking a subset of the ports. Check `logic_system health` for ownership failures. After the owner exits, the next MIDI command tries to acquire the ports again. Refused commands are never queued or replayed. Checking health does not start any ports. Normal CoreMIDI startup/census failures can still degrade the owner. No additional Logic control surface or permission change is needed to resolve a duplicate launch. See [Troubleshooting](TROUBLESHOOTING.md#duplicate-server-launches-and-midi-ownership).
 
 ## macOS Permissions
 
@@ -78,7 +80,7 @@ If you use **Logic Pro Creator Studio** (`com.apple.mobilelogic`), the same prin
 
 `--check-permissions` and doctor readiness cover Accessibility, Automation for Logic Pro, Automation for System Events, and trusted PostEvent access. PostEvent is reported separately because CGEvent fallback paths need it; whether the Accessibility switch also covers it is not measured on macOS 27, so read the PostEvent line. The `TCC principal:` line names the process the results were measured for. Behaviour on macOS 27 is reported by users and has not been reproduced by the maintainers. See [Troubleshooting](TROUBLESHOOTING.md#which-process-needs-the-permission).
 
-On macOS 27.3 and later, Apple's release notes say the permission that lets an app control other apps moved to **System & App Protection Override**; the Accessibility pane is now for assistive apps, has no **+**, and may not list your principal. Make the principal's entry effective under System & App Protection Override instead. This path is not verified by the maintainers.
+On macOS 27.3 and later, Apple's release notes say the permission that lets an app control other apps moved to **System & App Protection Override**; the Accessibility pane is now for assistive apps, has no **+**, and may not list your principal. Under System & App Protection Override, set the principal's entry for Logic Pro to **Always**, then quit and reopen the principal. Confirmed by one user on 27.3.1, not by the maintainers. With the entry for Logic Pro alone, Logic's export window looks empty to the server, so exporting tracks or stems stops there; it was readable once the same app was allowed to control all apps, and nothing else was changed (measured by a user on 27.3.1, #2048). PostEvent was granted on that Mac too, and not granted on two others where the app may control single apps, Logic Pro among them; that the setting is the reason is not proved. That permission also covers every program the principal starts, so give it only if you need the export.
 
 Verify:
 
@@ -86,6 +88,8 @@ Verify:
 LogicProMCP --check-permissions
 LogicProMCP doctor
 ```
+
+In the affected client, ask the assistant to run `logic_system permissions {request: true}`. This asks macOS for Automation access to Logic Pro and System Events only where it has never asked. If a question stays open, answer it and run `logic_system permissions` again. The doctor and the plain permissions command never ask.
 
 `LogicProMCP --request-permissions` shows the prompts instead of only reading the state. It asks as `LogicProMCP` itself (the Claude Desktop case); for a client that lends its own grants, grant that client instead.
 
@@ -218,30 +222,37 @@ From your MCP client:
 Fully configured hosts should show Accessibility, AppleScript, CoreMIDI, MCU, MIDIKeyCommands, Scripter, and CGEvent as available. Skipping Key Commands or Scripter is valid when you do not need those paths.
 
 <a id="setup-doctor"></a>
-## Doctor (`logic_pro_mcp_doctor.v5`)
+## Doctor (`logic_pro_mcp_doctor.v6`)
 
-`doctor` is read-only and safe to run before starting the server.
+Ask the assistant that had trouble to call `logic_system` with `{"command":"doctor"}`. For an issue, use `{"command":"doctor","params":{"report":true}}`. The server checks its own permissions and identifies the app macOS checks. The command line measures its own launch context. Selecting a client cannot transfer its permissions.
+
+The doctor reads the current layout without opening a project, changing focus, typing, or requesting access. A readable playback button proves a read. It cannot prove that playback, fader moves or renaming will succeed. A slow reply is timed separately from two consecutive unanswered requests. A closed Mixer or a skipped read gives no evidence about the controls inside it.
+
+Review the Markdown before sharing. It contains fixed client labels, validated versions, permission states and observations. The final line is a prefilled issue address. The doctor never opens it. Only use the Markdown for sharing because local JSON and verbose evidence can include private paths and window information.
+
+User registrations cover Claude Code, Claude Desktop including its extension, Codex CLI and desktop, Cursor, VS Code’s default profile, Windsurf and Zed. Project overrides, unusual TOML and unresolved commands may be unchecked. An old server may still hold the MIDI ports after a binary replacement. Quit and reopen the client named in the diagnosis.
 
 ```bash
-LogicProMCP doctor [--json] [--profile core|mixer|keycmd|legacy-scripter|full] [--client claude-code|claude-desktop|cursor|vscode|terminal|custom] [--strict] [--check-updates] [--verbose|--quiet]
+LogicProMCP doctor [--json|--report] [--profile core|mixer|keycmd|legacy-scripter|full] [--client claude-code|claude-desktop|cursor|vscode|codex|windsurf|zed|terminal|custom] [--strict] [--check-updates] [--verbose|--quiet]
 ```
 
 Flags:
 
 | Flag | Effect |
 |------|--------|
-| (none) | Human report: an outcome headline, a `summary:` counts line, and one line per check. |
+| (none) | Measured app, first cause, next action and readable controls. |
+| `--report` | Markdown and a prefilled issue link. |
 | `--verbose` | Adds each check's evidence and `duration_ms`. |
-| `--quiet` | Headline + summary + failing/non-pass checks only. |
+| `--quiet` | Same concise diagnosis without the check list. |
 | `--json` | Machine report. Identical bytes regardless of `--verbose`/`--quiet`/color. |
 | `--profile core\|mixer\|keycmd\|legacy-scripter\|full` | Selects the intent-aware readiness profile. Omit to infer the core profile from launch context; legacy manual-channel records never expand it. |
-| `--client claude-code\|claude-desktop\|cursor\|vscode\|terminal\|custom` | Selects the MCP client profile for registration checks. Omit to infer from launch context/config. |
+| `--client claude-code\|claude-desktop\|cursor\|vscode\|codex\|windsurf\|zed\|terminal\|custom` | Selects the MCP client profile for registration checks. Omit to infer from launch context/config. |
 | `--check-updates` | Opt-in: adds an `updates.latest_release` check (unauthenticated GitHub releases read). The default run never touches the network. |
 | `--strict` | Scripted exit codes: `ok=0`, `failed=1`, `manual_action_required=2`, `degraded=3`. |
 
 Color and unicode symbols are emitted only when stdout is a TTY and `NO_COLOR` is unset; otherwise output is plain ASCII (`[pass]`-style), so pipes and CI logs stay clean.
 
-The `v5` report retains all `v4` fields. It changes one operation-readiness enum value: `capabilities.<id>.operations[].readiness` now emits `prerequisite_unavailable` instead of `manual_setup_required` when a route has no autonomous prerequisite-acquisition path. This is a semantic enum migration, so strict-enum consumers must accept the v5 token before decoding v5 reports. Older v1/v2/v3 field subsets still decode because their fields and values are unchanged. Consumers should prefix-match `logic_pro_mcp_doctor.`, then dispatch on the parsed version for enum migrations. Default exit code is unchanged: `failed` → 1, otherwise 0.
+The `v6` report adds `snapshot` with the first diagnosis, copies, permissions and timed observations. It keeps the v5 fields and exit codes, including an outcome headline for scripts that read the original check list. The `v5` report retains all `v4` fields. It changes one operation-readiness enum value: `capabilities.<id>.operations[].readiness` now emits `prerequisite_unavailable` instead of `manual_setup_required` when a route has no autonomous prerequisite-acquisition path. This is a semantic enum migration, so strict-enum consumers must accept the v5 token before decoding v5 reports. Older v1/v2/v3 field subsets still decode because their fields and values are unchanged. Consumers should prefix-match `logic_pro_mcp_doctor.`, then dispatch on the parsed version for enum migrations. Default exit code is unchanged: `failed` → 1, otherwise 0.
 
 Strict exit codes `2` and `3` are doctor status codes, not usage errors, and intentionally sit below the `sysexits.h` 64-78 range. Required capability-gap skips still degrade to code `3`; optional skips such as an absent non-selected client config remain counted as skipped but do not degrade the aggregate status. For a boolean gate, test non-zero; for routing, branch on the exact code. With `set -e`, capture the code before branching:
 
@@ -264,7 +275,7 @@ Consumer compatibility notes:
 
 | Consumer type | Upgrade note |
 |---------------|--------------|
-| Strict v4 operation-readiness enums | Add `prerequisite_unavailable`, remove assumptions that `manual_setup_required` asks a person to act, and select that decoder for `logic_pro_mcp_doctor.v5`. |
+| Strict v4 operation-readiness enums | Add `prerequisite_unavailable`, remove assumptions that `manual_setup_required` asks a person to act, and select that decoder for `logic_pro_mcp_doctor.v6`. |
 | Exact 13-check arrays | Switch to ID-based lookup; Doctor v4 emits 26 base checks and 27 with `--check-updates`. |
 | Strict schema validators | Allow additive top-level `fix_plan`, profile/client/capability fields, per-check `optional` / `blocked_by` / `skip_reason`, and timing. |
 | Skipped-count alarms | Expect a higher baseline; v4 reports diagnostic-capability gaps instead of hiding them. Optional skips do not imply degraded status. |
@@ -335,7 +346,7 @@ Identifies which responsible process the permission observations describe. `laun
 
 <a id="doctor-permissionstcc-cross-context"></a>
 ### `permissions.tcc_cross_context`
-Cross-context TCC enrichment. If unavailable, the live permission probes remain authoritative; a non-pass enrichment result does not create a continuation action.
+Retained for older consumers as intentionally skipped. The doctor no longer reads historical permission databases.
 
 <a id="doctor-systemmacos-version"></a>
 ### `system.macos_version`
@@ -347,9 +358,7 @@ Shown only with `doctor --check-updates`. If a newer release exists, Homebrew in
 
 <a id="doctor-logicapplication-state"></a>
 ### `logic.application_state`
-A stopped application or missing visible project window is a terminal unavailable state for this
-read-only check. It reports zero human-intervention requests and does not ask for a launch, focus,
-project creation, or retry.
+When Logic answers with an empty window list, open a project to measure the controls. A stopped app, a window on another desktop, and a request that received no reply are separate observations.
 
 <a id="doctor-logicinstallation"></a>
 ### `logic.installation`

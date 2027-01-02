@@ -860,7 +860,16 @@ extension Issue965HeldSelectionAssociationTests {
                     if mode == "unread_plugin_bypass" {
                         f.builder.setAttribute(f.builder.element(19_731_601), kAXValueAttribute as String, NSNull())
                     }
-                    f.builder.setChildren(f.strips[0], f.builder.makeAXRuntime().children(f.strips[0]) + [plugin])
+                    // As Logic 13.0.1 draws a lone insert on an audio strip: its insert bar right above it and the
+                    // 11-pt Audio Effect row right below it (that row is there in all 209 recorded strips that hold a plug-in or an instrument).
+                    let frame = try #require(AXLogicProElements.elementFrame(plugin, runtime: f.builder.makeAXRuntime()))
+                    let bar = f.builder.element(1_973_161), row = f.builder.element(1_973_162)
+                    f.builder.setButton(bar, description: "insert bar", help: "", x: frame.minX, y: frame.minY - 1,
+                        width: frame.width, height: 1)
+                    f.builder.setButton(row, description: "audio plug-in", help: "Audio Effect slot. Insert an audio effect.",
+                        x: frame.minX, y: frame.maxY - 1, width: frame.width, height: 11)
+                    for node in [bar, row] { f.builder.setChildren(node, []) }
+                    f.builder.setChildren(f.strips[0], f.builder.makeAXRuntime().children(f.strips[0]) + [row, bar, plugin])
                 }
                 if censusMode == "census_input" {
                     let input = f.builder.element(1_973_170)
@@ -1305,7 +1314,7 @@ extension Issue965HeldSelectionAssociationTests {
                     let volume = try #require(AXLogicProElements.findVolumeFader(in: f.strips[index], runtime: f.logic().ax, requireUnique: true))
                     #expect(row.levelDB == AXValueExtractors.levelDB(of: volume, runtime: f.logic().ax))
                     if mode == "absent_pan", index == 0 {
-                        #expect(row.pan == 0)
+                        #expect(row.pan == nil)
                     } else {
                         let pan = try #require(AXLogicProElements.findPanControl(in: f.strips[index], runtime: f.logic().ax, requireUnique: true))
                         #expect(row.pan == AXValueExtractors.panValue(of: pan, runtime: f.logic().ax))
@@ -1524,7 +1533,7 @@ extension Issue965HeldSelectionAssociationTests {
                     return
                 }
                 if ["unread_scalar", "unread_range", "boolean_scalar", "unread_plugin", "unread_plugin_bypass"].contains(mode) {
-                    if mode == "unread_scalar" || mode == "boolean_scalar" { #expect(capture.channelStrips[0].pan == 0, "The legacy fallback is not an observed protected baseline") }
+                    if mode == "unread_scalar" || mode == "boolean_scalar" { #expect(capture.channelStrips[0].pan == nil) }
                     #expect(!executable)
                     #expect(f.routingDestinationPresses == 0)
                     return
@@ -2180,13 +2189,17 @@ extension Issue965HeldSelectionAssociationTests {
                 Issue.record("Only the held selected-source output popup and its own Cancel are allowed")
                 return false
             }
+            let metadataReads = MutableBox(0), closing = MutableBox<Int?>(nil)
             f.routingRead = { element, attribute in
                 guard profile.hasPrefix("later_"), f.renewedOutputCancels == 1,
-                      CFEqual(element, peerInput), attribute == kAXDescriptionAttribute as String else { return }
-                f.routingClassifierHelpReads += 1
-                // Seven earlier owned reads precede this first deciding read of the
-                // corroborating population (#1606: Mixer discovery no longer reads strip contents).
-                guard f.routingClassifierHelpReads == 8 else { return }
+                      !f.routingLateScopeInjected, metadataReads.value == 1 else { return }
+                // The change comes between the population read after Cancel and the one that corroborates it:
+                // the first has read the project file and named the peer in its second pass, looked up the
+                // window to close, and the next lookup of the window begins the corroborating one.
+                if CFEqual(element, peerInput), attribute == kAXDescriptionAttribute as String { closing.value = 0 }
+                guard CFEqual(element, f.app), attribute == kAXWindowsAttribute as String, let lookups = closing.value else { return }
+                closing.value = lookups + 1
+                guard lookups == 1 else { return }
                 f.routingLateScopeInjected = true
                 switch profile {
                 case "later_input":
@@ -2216,11 +2229,17 @@ extension Issue965HeldSelectionAssociationTests {
             let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
             defer { gate.release(claim) }
             let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+            // A population read looks at the project file once, between its two passes.
+            let countingReader = LogicProjectFileReader.Runtime(currentDocumentPath: { nil }, now: Date.init,
+                readPlistData: { _ in nil }, mtime: { _ in
+                    if f.renewedOutputCancels == 1 { metadataReads.value += 1 }
+                    return nil
+                }, sleep: { _ in })
             let fresh = try await OperationTraceContext.$current.withValue(context) {
                 try await f.channel().readFreshSessionPopulation(request: .init(
                     scope: profile == "whole_project" ? .wholeProject : .selection,
                     domains: [.tracks, .strips, .associations, .routing], allowUINavigation: true),
-                    fileReader: .unavailable, stoppingWhen: { false })
+                    fileReader: countingReader, stoppingWhen: { false })
             }
             #expect(f.renewedOutputCancels == 1, "Reach actual checked routing acquisition and cleanup")
             #expect(f.routingDestinationPresses == 0)
@@ -2238,7 +2257,12 @@ extension Issue965HeldSelectionAssociationTests {
                 #expect(!stable)
                 #expect(fresh.uiEffects.reason == "routing_population_moved")
                 #expect(fresh.checkedOutputs.isEmpty)
-                if profile.hasPrefix("later_") { #expect(f.routingLateScopeInjected) }
+                if profile.hasPrefix("later_") {
+                    #expect(f.routingLateScopeInjected)
+                    // A foreign project has no readable file to look at.
+                    #expect(metadataReads.value == (profile == "later_project" ? 1 : 2),
+                            "The changed state was read by exactly the corroborating population")
+                }
             }
         }
     }

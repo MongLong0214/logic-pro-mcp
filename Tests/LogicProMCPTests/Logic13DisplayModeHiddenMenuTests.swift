@@ -122,6 +122,28 @@ private struct HiddenMenuFixture {
     #expect(restored == .restored)
 }
 
+/// 13.0.1, 2026-12-30: the display-mode menu, with all its entries, had the group "Transport Display"
+/// around the popup as its AXParent, not the popup (LB-243).
+@Test(arguments: [true, false])
+func logic13MenuOnTheGroupAroundThePopupIsItsMenu(sameGroup: Bool) {
+    let f = HiddenMenuFixture()
+    let group = f.b.element(143_004), other = f.b.element(143_005)
+    f.b.setRole(group, kAXGroupRole as String)
+    f.b.setRole(other, kAXGroupRole as String)
+    f.b.setAttribute(f.popup, kAXParentAttribute as String, group)
+    f.b.setAttribute(f.menu, kAXParentAttribute as String, sameGroup ? group : other)
+    let result = ControlBarDisplayMode.selectBeats(in: f.popup, window: f.window, runtime: f.runtime())
+    guard sameGroup else {
+        if case .switched = result { Issue.record("the menu of another group was used") }
+        #expect(!f.state.itemPressed)
+        return
+    }
+    #expect(!f.state.open)
+    guard case .switched(let lease) = result else { Issue.record("expected .switched, got \(result)"); return }
+    let restored = ControlBarDisplayMode.restore(lease, window: f.window, popup: f.popup, runtime: f.runtime())
+    #expect(restored == .restored)
+}
+
 @Test func logic13HiddenMenuWithUnreadableHitTestIsNeverCalledAbsent() {
     // A hit-test that cannot read must not be read as "no menu": a menu that may be open is unsettled.
     let f = HiddenMenuFixture()

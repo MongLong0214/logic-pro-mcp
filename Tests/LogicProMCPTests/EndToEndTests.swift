@@ -825,8 +825,9 @@ func testE2ESystemPermissionsDispatches() async {
     #expect(data != nil, "data field must carry the inner state object")
     #expect(data?["state"] != nil)
     #expect(data?["has_document"] != nil)
-    let state = data?["state"] as? [String: Any]
-    #expect(state?["tempo"] != nil)
+    // Nothing was read, so no tempo is shown (#2053).
+    let state = try #require(data?["state"] as? [String: Any])
+    #expect(state["tempo"] == nil)
 }
 
 @Test func testE2EResourceTracksIsValidJSONArray() async throws {
@@ -1145,7 +1146,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { await rec.record("startChannels"); return .init(started: [.accessibility, .coreMIDI, .mcu], failures: [:], degraded: [:]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: { await rec.record("registerHandlers") },
-        serve: { await rec.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await rec.record("serve") },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
@@ -1165,7 +1166,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { return .init(started: [.coreMIDI], failures: [:], degraded: [.accessibility: "Not trusted"]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: { await rec.record("registerHandlers") },
-        serve: { await rec.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await rec.record("serve") },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
@@ -1180,6 +1181,28 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startPorts: { await rec.record("startPorts") },
         registerChannels: { await rec.record("registerChannels") },
         startChannels: { return .init(started: [], failures: [.mcu: "MIDI unavailable"], degraded: [:]) },
+        startPoller: { Issue.record("poller started after critical failure") },
+        registerHandlers: {},
+        // Real stdio waits for EOF even after bring-up fails. End this session
+        // after observing the failure while the server is still serving.
+        serve: { readiness in
+            guard case .failed = await readiness.wait(timeout: 15) else {
+                Issue.record("expected failed startup while serving")
+                return
+            }
+            #expect(!readiness.isClosed)
+            let refusal = try #require(await LogicProServer.startupNotReadyResult(
+                tool: "logic_transport", readiness: readiness, timeout: 1
+            ))
+            let isError = try #require(refusal.isError)
+            #expect(isError)
+            let text: String
+            if case let .text(body, _, _) = refusal.content.first { text = body } else { text = "" }
+            #expect(text.contains("startup_failure"))
+            #expect(text.contains("MIDI unavailable"))
+            await rec.record("servedFailure")
+        },
+        stopPoller: {},
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
     ))
@@ -1187,22 +1210,13 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
     // the server keeps serving, shutdown stops again (idempotent), and a tool call gets the cause.
     try await server.start()
     #expect(await rec.snapshot() == [
-        "startPorts", "registerChannels", "stopChannels", "stopPorts", "stopChannels", "stopPorts",
+        "startPorts", "registerChannels", "stopChannels", "stopPorts", "servedFailure", "stopChannels", "stopPorts",
     ])
     guard case .failed(let reason) = server.startupReadiness.current else {
         Issue.record("the channel failure was not reported through startup readiness")
         return
     }
     #expect(reason.contains("MCU: MIDI unavailable"))
-    let refusal = try #require(await LogicProServer.startupNotReadyResult(
-        tool: "logic_transport", readiness: server.startupReadiness, timeout: 1
-    ))
-    let isError = try #require(refusal.isError)
-    #expect(isError)
-    let text: String
-    if case let .text(body, _, _) = refusal.content.first { text = body } else { text = "" }
-    #expect(text.contains("startup_failure"))
-    #expect(text.contains("MIDI unavailable"))
 }
 
 @Test func testE2ELifecycleMultipleDegradedChannels() async throws {
@@ -1212,7 +1226,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { .init(started: [.appleScript], failures: [:], degraded: [.accessibility: "Not trusted", .mcu: "Port busy", .coreMIDI: "No client"]) },
         startPoller: {},
         registerHandlers: {},
-        serve: {},
+        serve: { ready in _ = await ready.wait(timeout: 5) },
         stopPoller: {},
         stopChannels: {},
         stopPorts: {}
@@ -1229,7 +1243,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { .init(started: [.coreMIDI], failures: [:], degraded: [:]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: {},
-        serve: { throw ServeError() },
+        serve: { ready in _ = await ready.wait(timeout: 5); throw ServeError() },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }

@@ -30,7 +30,7 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     /// `to_twin` ends beside a Send of the same bus and level, `from_twin` starts beside one (#2046). Every place of the strip
-    /// is read, so the change is proved; only a mode, which no row shows, needs a Send that differs from its peers.
+    /// is read, so the change is proved; equal rows need their own menu checks for a mode change.
     @Test(arguments: ["mode", "mode_twin", "physical", "stereo", "bus", "remove", "empty", "to_twin", "from_twin"],
           ["unchanged", "before", "after"])
     func middleSendAfterRedraw(_ change: String, _ neighbour: String) async throws {
@@ -38,6 +38,11 @@ extension Issue965HeldSelectionAssociationTests {
             removing: change == "remove" || change == "empty",
             modeCommand: change.hasPrefix("mode") ? "roundtrip" : nil, freshPhysicalReturn: change == "stereo",
             middleSend: change, neighbour: neighbour)
+    }
+
+    @Test(arguments: ["unread_before", "unread_after", "both_changed"])
+    func equalSendModeNeedsBothMenus(_ fault: String) async throws {
+        try await assertOccupiedSingleSendRenewal(modeCommand: "roundtrip", middleSend: "mode_twin", neighbour: fault)
     }
 
     func assertOccupiedSingleSendRenewal(_ fault: String? = nil, existingBus: Bool = false,
@@ -317,17 +322,17 @@ extension Issue965HeldSelectionAssociationTests {
                 b.setChildren(replacement, [name] + rows(renewedSend, base: 1_978_200, after: true))
             }
             func checkMiddleSend(_ body: [String: Any]) {
-                let expected = neighbour == "before" ? "C" : neighbour == "after" || middleSend == "mode_twin" ? "B" : "A"
+                let expected = neighbour == "before" ? "C" : neighbour != "unchanged" ? "B" : "A"
                 #expect(body["state"] as? String == expected, "\(body)")
                 #expect(f.routingDestinationPresses + f.routingModePresses == (neighbour == "before" ? 0 : 1))
                 #expect(body["inverse"] == nil)
                 if expected == "A" {
                     #expect(body["send_ordinal"] as? Int == 2)
-                    if middleSend == "mode" { #expect(body["after"] as? String == "pre_fader") }
+                    if middleSend?.hasPrefix("mode") == true { #expect(body["after"] as? String == "pre_fader") }
                 }
                 if expected == "B" {
                     #expect(body["hint"] != nil)
-                    if middleSend == "mode_twin" {
+                    if middleSend == "mode_twin", neighbour != "after" {
                         #expect(body["verification_checkpoint"] as? String == "ambiguous_send")
                     } else if !removing {
                         #expect(body["verification_checkpoint"] as? String == "protected_footprint")
@@ -407,6 +412,11 @@ extension Issue965HeldSelectionAssociationTests {
                 b.setChildren(menu, [stereo]); b.setChildren(busMenu, [destination]); b.setChildren(busParent, [busMenu])
                 b.setChildren(root, [echo, mode, parent, busParent])
                 if freshBusStereoReturn {
+                    // A checked send alone cannot prove a receiver. With Bus 1 on
+                    // the peer this would be a supported canonical departure.
+                    if canonicalSend == "unsupported_pair" {
+                        b.setAttribute(input, kAXDescriptionAttribute as String, "Input 1")
+                    }
                     b.setAttribute(echo, kAXTitleAttribute as String, "Bus 1 → Existing")
                     b.setAttribute(stereo, kAXTitleAttribute as String, "Bus 1 → Existing")
                     b.setAttribute(destination, kAXTitleAttribute as String, "Stereo Output")
@@ -584,9 +594,23 @@ extension Issue965HeldSelectionAssociationTests {
                         b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, restoredSource)
                         return true
                     }
+                    if middleSend == "mode_twin", action == kAXPressAction as String,
+                       CFEqual(element, b.element(1_978_103)) || CFEqual(element, b.element(1_978_203)) {
+                        let after = f.routingModePresses > 0
+                        let unread = neighbour == (after ? "unread_after" : "unread_before")
+                        let changed = after && neighbour == "both_changed"
+                        b.setAttribute(postPan, "AXMenuItemMarkChar", unread || changed ? "" : "✓")
+                        b.setAttribute(preFader, "AXMenuItemMarkChar", changed ? "✓" : "")
+                        b.setChildren(f.mixer, [f.strips[0], source] + Array(f.strips.dropFirst(2)) + [root])
+                        return true
+                    }
                     if action == kAXPressAction as String, CFEqual(element, originalList) || CFEqual(element, renewedList)
                         || (canonicalSend != nil && CFEqual(element, b.element(1_965_2799)))
                         || (restoring && CFEqual(element, b.element(1_965_2663))) {
+                        if middleSend == "mode_twin" {
+                            b.setAttribute(postPan, "AXMenuItemMarkChar", f.routingModePresses == 0 ? "✓" : "")
+                            b.setAttribute(preFader, "AXMenuItemMarkChar", f.routingModePresses == 0 ? "" : "✓")
+                        }
                         if middleSend != nil, neighbour == "before", CFEqual(element, originalList) {
                             b.setAttribute(b.element(1_978_114), kAXValueAttribute as String, 31)
                         }
@@ -1552,6 +1576,13 @@ extension Issue965HeldSelectionAssociationTests {
                         && !(canonicalBusStereoReturn && canonicalBusReceiverFault == "missing_after") {
                         let executable = try #require(planned["executable"] as? Bool)
                         #expect(!executable)
+                        #expect(f.routingDestinationPresses == 0)
+                        #expect(f.routingBusLeafPresses.isEmpty)
+                        return
+                    }
+                    if canonicalSend == "captured_receiver" {
+                        let executable = try #require(planned["executable"] as? Bool)
+                        #expect(executable)
                         #expect(f.routingDestinationPresses == 0)
                         #expect(f.routingBusLeafPresses.isEmpty)
                         return

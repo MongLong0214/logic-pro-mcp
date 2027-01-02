@@ -595,7 +595,8 @@ enum OfflineProjectEditor {
         }
         out["tempo_map"] = data.tempoEvents().map { "\($0.tick):\($0.bpm)" }.joined(separator: ",")
         out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
-        out["regions"] = data.regions().map { "\($0.kind.rawValue):\($0.slot):\($0.start):\($0.muted):\($0.name)" }.joined(separator: ",")
+        // Sorted: Logic's save puts regions that start at the same tick in an order of its own (2026-12-31).
+        out["regions"] = data.regions().map { "\($0.kind.rawValue):\($0.slot):\($0.start):\($0.muted):\($0.name)" }.sorted().joined(separator: ",")
         for r in data.midiRegions() {
             out["region:\(r.slot)"] = r.name + "|" + r.notes.map { "\($0.tick):\($0.pitch):\($0.velocity):\($0.channel):\($0.length)" }.joined(separator: ",")
         }
@@ -1076,8 +1077,12 @@ enum OfflineProjectEditor {
         }
         var copied = false
         let targetID: String
-        var beforeHz: Double?
+        var beforeRender: FlexPitchTone.Render?
         let proof = request.flexProof
+        let sound = proof.flatMap { binding in
+            request.operations.first.flatMap { FlexNoteSound.plan($0, proof: binding, original: original, edited: edited) }
+        }
+        let needsRender = proof?.delta != nil || sound != nil
         let flex = request.operations.contains { op in
             switch op {
             case .timeline(.flexNotes), .timeline(.flexTiming): return true
@@ -1128,12 +1133,11 @@ enum OfflineProjectEditor {
             guard targetID != sourceID else { throw LogicProjectData.Failure.outOfRange("Copy aliases source") }
             if let proof {
                 try proof.checkCopy(target, expected: original)
-                if proof.delta != nil, proof.renderUnread == nil {
-                    let hz = try await proof.measure(target, expected: original, session: session)
-                    if let hz, !(abs(69 + 12 * log2(hz / 440) - proof.pitch) <= 0.15) {
+                if needsRender, proof.renderUnread == nil {
+                    beforeRender = try await proof.measure(target, expected: original, session: session)
+                    if let hz = beforeRender?.hz, !(abs(69 + 12 * log2(hz / 440) - proof.pitch) <= 0.15) {
                         throw LogicProjectData.Failure.outOfRange("before render disagrees with the analysed note")
                     }
-                    beforeHz = hz
                 }
             }
             let media = target.appendingPathComponent("Media/Audio Files")
@@ -1222,7 +1226,7 @@ enum OfflineProjectEditor {
         }
         if flex {
             json["safe_to_retry"] = false
-            if failure == nil, let proof, let delta = proof.delta, let verified {
+            if failure == nil, needsRender, let proof, let verified {
                 do {
                     let actualRegion = try verified.regionEntry(proof.region)
                     let expectedRegion = try edited.regionEntry(proof.region)
@@ -1231,17 +1235,19 @@ enum OfflineProjectEditor {
                           verified.flexState() == edited.flexState() else {
                         throw LogicProjectData.Failure.outOfRange("saved Flex target changed")
                     }
-                    var afterHz: Double?
+                    var afterRender: FlexPitchTone.Render?
                     if proof.renderUnread == nil {
-                        afterHz = try await proof.measure(target, expected: verified, session: session)
+                        afterRender = try await proof.measure(target, expected: verified, session: session)
                     }
                     try proof.validate(source, expected: original)
-                    if let beforeHz, let afterHz {
+                    if let sound, let before = beforeRender?.audio, let after = afterRender?.audio {
+                        json["flex_render"] = try sound.compare(before, after)
+                    } else if let delta = proof.delta, let beforeHz = beforeRender?.hz, let afterHz = afterRender?.hz {
                         json["flex_render"] = ["before_hz": beforeHz, "after_hz": afterHz, "delta_semitones": 12 * log2(afterHz / beforeHz)]
                         if !FlexPitchProof.matches(beforeHz, afterHz, pitch: proof.pitch, delta: delta) {
                             failure = "rendered pitch does not match the selected note shift"
                         }
-                    } else if let afterHz, !(abs(69 + 12 * log2(afterHz / 440) - proof.pitch - delta) <= 0.15) {
+                    } else if let delta = proof.delta, let afterHz = afterRender?.hz, !(abs(69 + 12 * log2(afterHz / 440) - proof.pitch - delta) <= 0.15) {
                         failure = "after render disagrees with the edited note"
                     }
                 } catch {
@@ -1257,14 +1263,20 @@ enum OfflineProjectEditor {
                 json["source_unchanged"] = (try? load(source).bytes) == original.bytes
                 json["copy_retained"] = copied
             } else if json["flex_render"] == nil {
-                if proof == nil {
-                    json["flex_render_unread"] = "Saved edit only. Request note_ref with pitch_by for render verification."
+                if request.operations.contains(where: { op in
+                    guard case let .timeline(.flexNotes(_, _, _, changes)) = op else { return false }
+                    return changes.contains { if case .formant = $0 { return true }; return false }
+                }) {
+                    json["flex_render_unread"] = "Formant changes timbre, which has no agreed numeric measure."
+                } else if proof == nil {
+                    json["flex_render_unread"] = "Saved edit only. Request note_ref for render verification."
                 } else if let reason = proof?.renderUnread {
                     json["flex_render_unread"] = reason
                 } else if proof?.delta == nil {
-                    json["flex_render_unread"] = "Render verification supports pitch_by only."
+                    json["flex_render_unread"] = sound == nil ? "No isolated measurement for this edit."
+                        : "No clear isolated note, audible boundary or measurable change in the paired bounces."
                 } else {
-                    let phase = beforeHz == nil ? "before" : "after"
+                    let phase = beforeRender?.hz == nil ? "before" : "after"
                     json["flex_render_unread"] = "No stable isolated F0 in the verified \(phase) bounce"
                 }
             }

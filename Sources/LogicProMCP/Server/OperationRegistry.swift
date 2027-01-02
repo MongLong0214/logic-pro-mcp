@@ -49,6 +49,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case audioRecommendCompressor = "audio.recommend_compressor"
     case audioCompareSpectra = "audio.compare_spectra"
     case systemHealth = "system.health"
+    case systemDoctor = "system.doctor"
     case systemPermissions = "system.permissions"
     case systemDialogState = "system.dialog_state"
     case systemDialogRespond = "system.dialog_respond"
@@ -86,6 +87,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case editSelectAll = "edit.select_all"
     case editSplit = "edit.split"
     case editJoin = "edit.join"
+    case editRegionTempo = "edit.region_tempo"
     case editQuantize = "edit.quantize"
     case editBounceInPlace = "edit.bounce_in_place"
     case editNormalize = "edit.normalize"
@@ -117,6 +119,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case projectApplySessionRepair = "project.apply_session_repair"
     case projectCleanupApply = "project.cleanup_apply"
     case projectOfflineRead = "project.offline_read"
+    case projectTempoMode = "project.tempo_mode"
     case projectSetTempoEvent = "project.set_tempo_event"
     case projectOfflineEdit = "project.offline_edit"
     case midiSendNote = "midi.send_note"
@@ -369,7 +372,7 @@ enum OperationRegistry {
             "audio.compare_spectra",
         ],
         ToolID.logicSystem.rawValue: [
-            "system.health", "system.permissions", "system.refresh_cache",
+            "system.health", "system.doctor", "system.permissions", "system.refresh_cache",
             "system.list_recent_traces", "system.get_trace", "system.clear_traces",
             "system.export_support_bundle", "system.help", "system.saga_preflight",
             "system.saga_execute", "system.saga_status", "system.saga_cancel",
@@ -381,7 +384,7 @@ enum OperationRegistry {
         ],
         ToolID.logicEdit.rawValue: [
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
-            "edit.select_all", "edit.split", "edit.join", "edit.quantize",
+            "edit.select_all", "edit.split", "edit.join", "edit.quantize", "edit.region_tempo",
             "edit.bounce_in_place", "edit.normalize", "edit.duplicate", "edit.toggle_step_input",
             "edit.move_to_playhead", "edit.rename_region", "edit.create_region", "edit.write_chord", "edit.read_chords",
         ],
@@ -391,6 +394,7 @@ enum OperationRegistry {
             "project.get_regions", "project.export_plan", "project.export_run",
             "project.export_resume", "project.audit", "project.cleanup_plan",
             "project.inspect_session", "project.plan_session_repair", "project.apply_session_repair", "project.cleanup_apply",
+            "project.tempo_mode",
             "project.set_tempo_event",
             "project.organize_plan", "project.offline_read", "project.offline_edit",
         ],
@@ -440,7 +444,7 @@ enum OperationRegistry {
             "compare_spectra",
         ],
         ToolID.logicSystem.rawValue: [
-            "health", "permissions", "refresh_cache", "export_support_bundle", "help",
+            "health", "doctor", "permissions", "refresh_cache", "export_support_bundle", "help",
             "list_recent_traces", "get_trace", "clear_traces",
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",
             "setup_arm_key", "setup_midi_key_commands", "setup_control_surface",
@@ -451,13 +455,14 @@ enum OperationRegistry {
         ],
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
-            "quantize", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
+            "quantize", "region_tempo", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
             "move_to_playhead", "rename_region", "create_region", "write_chord", "read_chords",
         ],
         ToolID.logicProject.rawValue: [
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
             "quit", "get_regions", "export_plan", "export_run", "export_resume", "audit",
             "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply",
+            "tempo_mode",
             "set_tempo_event",
             "organize_plan", "offline_read", "offline_edit",
         ],
@@ -768,7 +773,8 @@ enum OperationRegistry {
         )
     } + ([
         (.systemHealth, "health", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
-        (.systemPermissions, "permissions", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
+        (.systemDoctor, "doctor", Mutability.readOnly, DeadlineClass.medium, VerificationPolicy.none, ["report"]),
+        (.systemPermissions, "permissions", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, ["request"]),
         (.systemRefreshCache, "refresh_cache", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
         (.systemListRecentTraces, "list_recent_traces", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, ["limit"]),
         (.systemGetTrace, "get_trace", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, ["trace_id"]),
@@ -814,7 +820,7 @@ enum OperationRegistry {
             Mutability.readOnly,
             DeadlineClass.short,
             VerificationPolicy.none,
-            TargetPolicy.none,
+            TargetPolicy.acceptsStableTarget,
             ["index", "track", "track_index", "reveal_mixer"]
         ),
         (
@@ -941,6 +947,7 @@ enum OperationRegistry {
         (.editSelectAll, "select_all", .defaultInstall, .none, []),
         (.editSplit, "split", .defaultInstall, .none, []),
         (.editJoin, "join", .defaultInstall, .none, []),
+        (.editRegionTempo, "region_tempo", .defaultInstall, .readbackRequired, ["confirmed", "delete_flex_markers", "flex", "smart_tempo"]),
         (.editQuantize, "quantize", .defaultInstall, .none, ["grid", "value"]),
         (.editBounceInPlace, "bounce_in_place", .defaultInstall, .none, []),
         (.editNormalize, "normalize", .defaultInstall, .none, []),
@@ -1034,7 +1041,7 @@ enum OperationRegistry {
             ["allow_ui_navigation", "domains", "project_ref", "scope", "snapshot_id"]
         ),
         // #1688: dry-run organize plan over a retained inspect_session capture; writes nothing.
-        (.projectOrganizePlan, "organize_plan", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.medium, ["snapshot_id", "overrides", "path", "order", "stack_type", "steps"]),
+        (.projectOrganizePlan, "organize_plan", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.medium, ["snapshot_id", "capture_current", "detail", "exclude", "group_colors", "group_order", "overrides", "path", "order", "stack_type", "steps"]),
         (.projectPlanSessionRepair, "plan_session_repair", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["snapshot_id", "policy", "names", "plan_id", "digest", "on_ambiguity", "allow_create_aux", "allow_stack_membership_change", "allow_replace_send"]),
         (.projectApplySessionRepair, "apply_session_repair", Mutability.`mutating`, ConfirmationPolicy.l1,
             VerificationPolicy.readbackRequired, DeadlineClass.saga, ["plan_id", "digest", "confirmed", "idempotency_key"]),
@@ -1047,6 +1054,8 @@ enum OperationRegistry {
             DeadlineClass.medium,
             ["confirmed", "name", "names", "new_name", "stepId", "step_id"]
         ),
+        (.projectTempoMode, "tempo_mode", Mutability.`mutating`, ConfirmationPolicy.l1,
+            VerificationPolicy.readbackRequired, DeadlineClass.long, ["confirmed", "mode"]),
         (.projectSetTempoEvent, "set_tempo_event", Mutability.`mutating`, ConfirmationPolicy.l1,
             VerificationPolicy.readbackRequired, DeadlineClass.long, ["bpm", "confirmed", "events", "generation", "path", "position"]),
         // #1906 phase 3: read and edit a closed project's file; an edit is proven by two Logic
@@ -1118,7 +1127,7 @@ enum OperationRegistry {
             TargetPolicy.acceptsStableTarget,
             ["index", "name", "track"]
         ),
-        (.tracksSetColorVerified, "set_color_verified", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["color", "expected_before", "confirmed", "save"]),
+        (.tracksSetColorVerified, "set_color_verified", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["color", "expected_before", "confirmed", "save", "colors"]),
         (.tracksCreateAudio, "create_audio", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
         (.tracksCreateInstrument, "create_instrument", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
         (.tracksCreateDrummer, "create_drummer", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
@@ -1136,7 +1145,7 @@ enum OperationRegistry {
         // confirmation but accepts no track target reference.
         (.tracksSortVerified, "sort_verified", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.none, ["confirmed", "criterion", "expected_order"]),
         // #1687: one command, three actions; `read` toggles a stack's disclosure and restores it.
-        (.tracksStack, "stack", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.none, ["action", "indices", "kind", "stack_index"]),
+        (.tracksStack, "stack", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.none, ["action", "indices", "kind", "stack_index", "after_index", "confirmed", "save", "name"]),
         (.tracksSetAutomation, "set_automation", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["index", "mode", "track"]),
         (.tracksSetInstrument, "set_instrument", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["category", "index", "path", "preset"]),
         (.tracksSetInputMonitoring, "set_input_monitoring", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["enabled", "expected_name", "index", "track"]),

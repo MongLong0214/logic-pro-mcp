@@ -2,19 +2,6 @@
 import Testing
 @testable import LogicProMCP
 
-/// WS3 AC2 — `extractTrackState` value-only honesty fix.
-///
-/// `logic://tracks` previously fabricated `volume = 0.0`, `pan = 0.0`, and
-/// `automationMode = .off` for every track. These tests prove the resource now
-/// reports the REAL track-header values (RED against the old fabrication) while
-/// the `TrackState` type stays byte-identical: the fields remain non-optional
-/// `Double`/`Double`/`AutomationMode` with no sentinel, no nullable, and no new
-/// enum case. They also lock the "retain the pre-fix default on a rare AX-read
-/// failure" contract so no NEW unreadable representation is introduced.
-///
-/// Unit fixtures use a fake track-header exposing known values; the live
-/// taper/structure on Logic 12.3 is covered by integration live-verify.
-
 /// A track header carrying a real volume fader (contract 0.75) and a real pan
 /// slider (contract -0.5) flows both through `extractTrackState` — no longer 0.0.
 @Test func testExtractTrackStateReadsRealHeaderVolumeAndPan() {
@@ -52,10 +39,7 @@ import Testing
     #expect(track.pan != 0.0)
 }
 
-/// When the header exposes no fader, pan slider, or automation control, each
-/// reader RETAINS the pre-fix default (0.0 / 0.0 / .off) — no new unreadable
-/// representation (no NaN/sentinel/nullable) is introduced.
-@Test func testExtractTrackStateRetainsPreFixDefaultsOnUnreadableHeader() {
+@Test func testExtractTrackStateOmitsUnreadControls() throws {
     let builder = FakeAXRuntimeBuilder()
     let header = builder.element(1)
     let name = builder.element(2)
@@ -69,8 +53,10 @@ import Testing
     let track = AXValueExtractors.extractTrackState(from: header, index: 4, runtime: runtime)
 
     #expect(track.levelDB == nil)
-    #expect(track.pan == 0.0)
-    #expect(track.automationMode == .off)
+    #expect(track.selectionUnread)
+    let observed = try #require(track.panObserved)
+    #expect(!observed)
+    #expect(track.automationMode == nil)
     #expect(AXValueExtractors.extractTrackAutomationModeIfReadable(
         from: header,
         runtime: runtime
@@ -80,7 +66,7 @@ import Testing
 /// The automation mode is read from the track-header automation control's
 /// description, mapping each mode token (EN + KO) to the existing enum case.
 @Test func testExtractTrackStateReadsAutomationModeFromHeaderControl() {
-    func mode(forDescription description: String) -> AutomationMode {
+    func mode(forDescription description: String) -> AutomationMode? {
         let builder = FakeAXRuntimeBuilder()
         let header = builder.element(1)
         let automationGroup = builder.element(2)
@@ -183,7 +169,7 @@ import Testing
 
 /// The automation read is GATED by the "automation"/"오토메이션" context token:
 /// a stray "Read"/"Write" elsewhere in the header (e.g. a record-enable label)
-/// must NOT be misread as an automation mode — it stays the .off default.
+/// must NOT be misread as an automation mode — it stays unread.
 @Test func testExtractTrackStateAutomationModeGateRejectsStrayModeTokens() {
     let builder = FakeAXRuntimeBuilder()
     let header = builder.element(1)
@@ -197,7 +183,7 @@ import Testing
     let runtime = builder.makeAXRuntime()
     let track = AXValueExtractors.extractTrackState(from: header, index: 0, runtime: runtime)
 
-    #expect(track.automationMode == .off)
+    #expect(track.automationMode == nil)
 }
 
 /// WS3 AC3 — the track-type LabelSet migration (round-1 #6, 오디오/악기 hoisted
@@ -343,4 +329,20 @@ import Testing
     #expect(read("오토메이션: 터치") == .touch)
     #expect(read("Automation: Touch", value: "Touch") == .touch)
     #expect(read("Automation", value: "Non attiva") == .off)
+}
+
+/// LB-199: a mute from a muted stack or from another track's solo blinks between -1 and 0; a track's own mute stands at 1.
+@Test(arguments: [(-1, false), (0, false), (1, true), (2, nil)] as [(Int, Bool?)])
+func aBlinkingMuteIsNotTheTracksOwnMute(value: Int, own: Bool?) {
+    for label in ["Mute", "Solo"] {
+        let builder = FakeAXRuntimeBuilder()
+        let header = builder.element(1), box = builder.element(2)
+        builder.setChildren(header, [box])
+        builder.setAttribute(box, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        builder.setAttribute(box, kAXDescriptionAttribute as String, label)
+        builder.setAttribute(box, kAXValueAttribute as String, value)
+        let track = AXValueExtractors.extractTrackState(from: header, index: 0, runtime: builder.makeAXRuntime())
+        let read = label == "Mute" ? track.isMuted : track.isSoloed
+        #expect(read.map(String.init) == own.map(String.init))
+    }
 }

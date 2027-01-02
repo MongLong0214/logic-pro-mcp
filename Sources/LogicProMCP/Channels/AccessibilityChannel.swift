@@ -8,6 +8,7 @@ import Foundation
 actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    private let regionClipboard = RegionClipboard()
     private var tempoGeneration: TempoGeneration?
     nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
@@ -625,6 +626,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         stackNavigation = renewed
                         permitsExpansion = true
                     }
+                }
+                if permitsExpansion, request.nameAssociationsOnly, !candidate.hasPendingHiddenTrackViewExposure {
+                    let rows = candidate.originalHeaders.compactMap { header -> SavedTrackRail.Row? in
+                        guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
+                            from: header, runtime: runtime.logicRuntime.ax) else { return nil }
+                        let state = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.logicRuntime.ax)
+                        return .init(name: name, isStackHeader: state.isStackHeader, collapsed: state.collapsed)
+                    }
+                    if rows.count == candidate.originalHeaders.count,
+                       SavedTrackRail.read(document: candidate.document, window: candidate.window, ax: runtime.logicRuntime.ax,
+                                           reader: fileReader, live: rows) != nil { permitsExpansion = false }
                 }
                 if permitsExpansion {
                     readFocusScope?.retain(expansionCandidate)
@@ -1322,7 +1334,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let associationStart = ContinuousClock.now
                 if request.scope == .wholeProject, !stackNavigationPerformed, !mixerNavigationPerformed,
                    request.nameAssociationsOnly || Set(request.domains).subtracting([.routing]) == Set([.tracks, .strips, .associations]),
-                   !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population),
+                   !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population, allowingStacks: request.nameAssociationsOnly),
                    await navigationReferenceIsCurrent(), !stop() {
                     population.selectionAssociations = pairs
                 } else if request.inspectionReport, !request.allowUINavigation || request.scope == .wholeProject,
@@ -1985,7 +1997,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         func sameHiddenView(_ lhs: HiddenView?, _ rhs: HiddenView?) -> Bool {
             switch (lhs, rhs) {
             case (nil, nil): return true
-            case (.some(let a), .some(let b)): return CFEqual(a.control, b.control) && a.shown == b.shown
+            case (.some(let a), .some(let b)): return (CFEqual(a.control, b.control) || isDead(a.control)) && a.shown == b.shown
             default: return false
             }
         }
@@ -2083,6 +2095,20 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             try SessionPopulationObservation.requireOwnedAcquisition()
             if stopBeforeAXRead() { throw SessionPopulationObservation.AcquisitionError.textEditing }
         }
+        var trackFailure: AXLogicProElements.TrackRailFailure?
+        func observeTrackFailure(_ failure: AXLogicProElements.TrackRailFailure) {
+            let earlier = trackFailure?.failedReads ?? 0
+            trackFailure = failure
+            trackFailure?.failedReads = earlier + 1
+        }
+        /// Every listing of one inspection may use the kept list, or the readings never agree beside a high Mixer (#2075).
+        func trackHeaders(in window: AXUIElement,
+                          observingFailure: ((AXLogicProElements.TrackRailFailure) -> Void)? = nil) -> AXLogicProElements.TrackHeaderRead {
+            UndrawnTrackList.$isPermitted.withValue(true) {
+                AXLogicProElements.allTrackHeadersRead(in: window, runtime: logic,
+                    observingExposure: exposure, observingFailure: observingFailure)
+            }
+        }
         func read(in window: AXUIElement) throws -> Read {
             try check()
             let title = AXHelpers.getTitle(window, runtime: logic.ax)
@@ -2096,8 +2122,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             var headers: [AXUIElement]?
             var tracks: [TrackState]?
             if wantsTracks,
-               case .read(let observed) = AXLogicProElements.allTrackHeadersRead(in: window, runtime: logic,
-                   observingExposure: exposure) {
+               case .read(let observed) = trackHeaders(in: window, observingFailure: observeTrackFailure) {
                 headers = observed
                 exposure?.observeHeaders(observed)
                 tracks = Self.readTrackStates(from: observed, in: window, runtime: logic, exposure: exposure,
@@ -2158,6 +2183,18 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 return a.count == b.count && zip(a, b).allSatisfy { CFEqual($0, $1) }
             default: return false
             }
+        }
+        /// Rows that Logic drew anew between two readings (LB-251): the earlier element is dead and the later one stands in
+        /// its place. Their values are compared on their own. A living element that is another one is a change.
+        func isDead(_ element: AXUIElement) -> Bool {
+            let role: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                element, kAXRoleAttribute as String, runtime: logic.ax)
+            guard case .failure(let error) = role else { return false }
+            return error.raw == AXError.invalidUIElement.rawValue
+        }
+        func sameRows(_ lhs: [AXUIElement]?, _ rhs: [AXUIElement]?) -> Bool {
+            guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+            return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { CFEqual($0, $1) || isDead($0) }
         }
         func sameBytes(_ lhs: String?, _ rhs: String?) -> Bool {
             switch (lhs, rhs) {
@@ -2244,9 +2281,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             let saved: SavedTrackRail?
             if request.scope == .wholeProject, before.hiddenView?.shown != false,
                let document = before.document, let count = metadata?.trackCount,
-               let tracks = before.tracks, count == tracks.count,
-               tracks.allSatisfy({ $0.isStackHeader == false && $0.hideButtonReadback != true }) {
-                saved = SavedTrackRail.read(document: document, window: window, ax: logic.ax, reader: fileReader)
+               let tracks = before.tracks, tracks.allSatisfy({ $0.hideButtonReadback != true }) {
+                saved = SavedTrackRail.read(document: document, window: window, ax: logic.ax, reader: fileReader,
+                    live: tracks.map { .init(name: $0.name, isStackHeader: $0.isStackHeader, collapsed: $0.stackCollapsed) }, count: count)
             } else { saved = nil }
             try check()
             let first = SessionPopulationObservation.FreshPopulation(
@@ -2272,8 +2309,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 var sameStackExposure = true
                 if wantsTracks, after.tracks != nil {
                     try check()
-                    if case .read(let observed) = AXLogicProElements.allTrackHeadersRead(in: window, runtime: logic,
-                        observingExposure: exposure) {
+                    if case .read(let observed) = trackHeaders(in: window) {
                         currentHeaders = observed
                         exposure?.observeHeaders(observed)
                         if let states = after.tracks, states.count == observed.count {
@@ -2313,7 +2349,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     var exact = true
                     for (header, state) in zip(headers, states) {
                         try checkAXRead()
-                        guard state.isStackHeader == false, state.hideButtonReadback != true,
+                        let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: logic.ax)
+                        guard stack.isStackHeader == state.isStackHeader, stack.collapsed == state.stackCollapsed,
+                              state.hideButtonReadback != true,
                               case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: logic.ax),
                               name.utf8.elementsEqual(state.name.utf8) else { exact = false; break }
                     }
@@ -2351,14 +2389,14 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         && sameBytes(before.document, after.document)),
                     ("final_scope", sameBytes(after.title, finalTitle)
                         && sameBytes(after.document, finalDocument)),
-                    ("headers", sameElements(before.headers, after.headers)),
+                    ("headers", sameRows(before.headers, after.headers)),
                     ("hidden_before_after", sameHiddenView(before.hiddenView, after.hiddenView)),
                     ("hidden_after_final", sameHiddenView(after.hiddenView, finalHiddenView)),
                     ("hidden_final_deciding", sameHiddenView(finalHiddenView, decidingHiddenView)),
                     ("selected_before_after", sameSelectedTracks(before.selectedTracks, after.selectedTracks)),
                     ("selected_after_final", sameSelectedTracks(after.selectedTracks, finalSelectedTracks)),
                     ("final_header_state", !wantsTracks || after.tracks == nil
-                        || (sameElements(after.headers, currentHeaders) && sameStackExposure)),
+                        || (sameRows(after.headers, currentHeaders) && sameStackExposure)),
                     ("mixer", !wantsStrips
                         || sameElements(before.mixer.map { [$0] }, after.mixer.map { [$0] })),
                     ("strips", sameElements(before.stripElements, after.stripElements)),
@@ -2420,8 +2458,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 } else if path == nil || dirty { trackGap = .save }
                 else if before.tracks?.contains(where: { $0.isStackHeader == true }) == true { trackGap = .flat }
                 else { trackGap = .order }
-                let candidate = SessionPopulationObservation.FreshPopulation(
-                    project: project, tracks: sharedRead ? afterTracks : beforeTracks, strips: sharedRead ? afterStrips : beforeStrips,
+                // The rows of the later reading, when Logic replaced those of the earlier one: a dead row binds nothing.
+                let replaced = !sameElements(before.headers, after.headers)
+                var candidate = SessionPopulationObservation.FreshPopulation(
+                    project: project, tracks: sharedRead || replaced ? afterTracks : beforeTracks, strips: sharedRead ? afterStrips : beforeStrips,
                     fileTrackCount: metadata?.trackCount, beganAt: beganAt, endedAt: Date(), stable: stable,
                     mixerPresentation: before.presentation?.presentation,
                     presentationObservation: .init(mixerVisible: mixerStable ? before.mixerVisible : nil,
@@ -2436,12 +2476,14 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             mixerOwners: before.mixerOwners) : nil,
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
                     populationEndSource: stable ? endSource : nil,
+                    savedDepths: stable && savedOrderMatches ? saved?.depths : nil,
                     savedArrangeTypes: stable && savedOrderMatches ? saved?.types : nil,
                     savedArrangeDigest: stable && savedOrderMatches ? saved?.sourceDigest : nil,
                     audioOrder: stable && savedOrderMatches && saved?.audioOrder == true,
                     organizeEvidence: stable && savedOrderMatches ? saved?.evidence : nil, trackGap: trackGap,
                     selectedTrackMembershipObserved: stable && before.selectedTracks != nil
                 )
+                if wantsTracks, candidate.tracks == nil { candidate.trackReadFailure = trackFailure }
                 return candidate
             }
             if let preparingBookend, first.hiddenTracksShown == true,
@@ -2510,7 +2552,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             command, runtime: runtime.logicRuntime,
             processRuntime: .init(logicProPID: live.logicProPID, fallbackLogicProPID: live.fallbackLogicProPID,
                                   logicProRunning: live.logicProRunning, activateLogicPro: runtime.activateLogicPro,
-                                  logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL))
+                                  logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL),
+            regionClipboard: regionClipboard)
     }
 
     nonisolated func execute(operation: String, params: [String: String]) async -> ChannelResult {
@@ -2734,7 +2777,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 return await ControlSelection.protect(.automation, params: params, runtime: runtime.logicRuntime) {
                     await setAutomationMode(params: params, runtime: runtime.logicRuntime)
                 }
-            default: return await trackStack(params: params, runtime: runtime.logicRuntime)
+            default:
+                return await trackStack(params: params, runtime: runtime.logicRuntime, rename: { index, name in
+                    let selected = await ControlSelection.$selectingForRename.withValue(true) {
+                        await runtime.selectTrack(["index": String(index)])
+                    }
+                    guard channelResultIsVerified(selected) else { return false }
+                    return ControlSelection.$pressedTrack.withValue(index) {
+                        channelResultIsVerified(runtime.renameTrack(["index": String(index), "name": name]))
+                    }
+                })
             }
         }
         let logic = runtime.logicRuntime
@@ -2828,7 +2880,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     // exact child (or return to it from a different, exclusively selected header).
     // The challenge uses Accessibility selection only, so another app may stay in front.
     static func proveMixerTarget(_ pair: HeldSelectionAssociation.Pair,
-                                 runtime: AXLogicProElements.Runtime) async
+                                 runtime: AXLogicProElements.Runtime, referencedSend: Bool = false) async
         -> (pair: HeldSelectionAssociation.Pair?, effects: SessionPopulationObservation.UIEffects) {
         var entry = SessionPopulationObservation.UIEffects()
         func refused(_ reason: String) -> (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) {
@@ -2860,10 +2912,18 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             labels.append(label)
         }
         let original = names[held.originalIndex]
-        guard let start = held.strips.firstIndex(where: { CFEqual($0, child) }),
-              labels[start].utf8.elementsEqual(original.utf8),
-              names.filter({ $0 == original }).count == 1 || labels.filter({ $0 == original }).count > 1
-        else { return refused("selected_strip_name_differs") }
+        guard let start = held.strips.firstIndex(where: { CFEqual($0, child) }) else {
+            return refused("mixer_selection_unreadable")
+        }
+        // A different selected track may use its own name on a shared channel.
+        // Its header and child are a restoration duty only. Require the actual
+        // inverse at their respective census positions before accepting the target.
+        let differentLabel = !labels[start].utf8.elementsEqual(original.utf8)
+        if differentLabel {
+            guard referencedSend, i != held.originalIndex else { return refused("selected_strip_name_differs") }
+        } else if names.filter({ $0 == original }).count != 1 && labels.filter({ $0 == original }).count <= 1 {
+            return refused("selected_strip_name_differs")
+        }
         var candidates: [Int: Set<Int>] = [:]
         var fallback = Set<Int>()
         if i != held.originalIndex { candidates[j] = [i] }
@@ -2905,6 +2965,12 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             return (Optional<HeldSelectionAssociation.Pair>.none, effects)
                         }
                     }
+                    if differentLabel, !pairs.contains(where: {
+                        CFEqual($0.track.header, held.headers[held.originalIndex]) && CFEqual($0.strip.strip, held.strips[start])
+                    }) {
+                        effects.reason = effects.reason ?? "selected_pair_unverified"
+                        return (Optional<HeldSelectionAssociation.Pair>.none, effects)
+                    }
                     let match = pairs.first { $0.track.matches(pair.track) && $0.strip.matches(pair.strip) }
                     return (match, effects)
                 }
@@ -2939,12 +3005,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 return .error(HonestContract.encodeStateC(error: .staleSnapshot, hint: "The physical strip changed.",
                     extras: ["operation": operation, "write_attempted": false]))
             }
-            let proof = await Self.proveMixerTarget(pair, runtime: runtime.logicRuntime)
+            let proof = await Self.proveMixerTarget(pair, runtime: runtime.logicRuntime,
+                referencedSend: operation.hasPrefix("mixer.set_send_"))
             guard let proven = proof.pair, OperationTraceContext.canPrepareMenu else {
                 let effects = proof.effects
                 return .error(HonestContract.encodeStateC(error: OperationTraceContext.canPrepareMenu
                     ? .staleSnapshot : OperationTraceContext.menuChoiceError,
-                    hint: "Stopped before routing. Check the Mixer selection and restoration receipt.",
+                    hint: ["selected_strip_name_differs", "selected_pair_unverified"].contains(effects.reason ?? "")
+                        ? "Select one track with its own channel and matching Mixer name, then run inspect_session for a fresh target_ref and retry."
+                        : "Stopped before routing. Check the Mixer selection and restoration receipt.",
                     extras: ["operation": operation, "write_attempted": false,
                         "safe_to_retry": effects.restoration != "not_restored",
                         "ui_effects": ["navigation_performed": effects.navigationPerformed,
@@ -2980,6 +3049,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         case "edit.toggle_step_input":
             return runtime.toggleStepInputKeyboard()
 
+        case "edit.region_tempo":
+            return await AccessibilityChannel.regionTempo(params: params, runtime: runtime.logicRuntime)
         case "edit.quantize":
             return await AccessibilityChannel.quantizeSelectedRegions(params: params, runtime: runtime.logicRuntime)
 
@@ -3111,7 +3182,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
 
         // MARK: - Track mutations
         case "track.select":
-            return await runtime.selectTrack(params)
+            return await UndrawnTrackList.$isPermitted.withValue(true) { await runtime.selectTrack(params) }
         case "track.set_mute", "track.set_solo", "track.set_arm", "track.set_automation", "track.stack":
             let runtime = self.runtime
             return await Self.performTrackWrite(operation: operation, params: params, runtime: runtime)
@@ -3384,6 +3455,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return await runtime.deleteMarker(["index": String(index)])
 
         // MARK: - Project
+        case "project.tempo_mode":
+            return Self.projectTempoMode(params: params, runtime: runtime.logicRuntime, activate: runtime.activateLogicPro)
         case "project.set_tempo_event":
             guard let json = params["edit"],
                   let edit = try? JSONDecoder().decode(TempoMapAX.Edit.self, from: Data(json.utf8)),
@@ -3476,6 +3549,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         await connectionHealth(probe: false)
     }
 
+    static let roleUnanswered = "Could not verify Logic Pro's Accessibility application role."
+
     // Creating an AX reference is local. Require an actual reply for diagnostics,
     // without adding a round trip to every route or using a failed probe to select MCU.
     nonisolated func connectionHealth(probe: Bool) async -> ChannelHealth {
@@ -3502,7 +3577,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 role = readRole()
             }
             guard case .success(let value) = role, value == kAXApplicationRole as String else {
-                return .unavailable("Could not verify Logic Pro's Accessibility application role.")
+                return .unavailable(Self.roleUnanswered)
             }
         }
         return .healthy(detail: "AX connected to Logic Pro")

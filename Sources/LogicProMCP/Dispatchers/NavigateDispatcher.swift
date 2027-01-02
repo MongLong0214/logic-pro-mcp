@@ -45,26 +45,8 @@ struct NavigateDispatcher: OperationTraceDispatching {
                 )
             }
             let traceID = await startTraceIfEnabled(command: command)
-            let requestedPosition = "\(bar).1.1.1"
-            let beforeTransport = await TransportDispatcher.liveTransportState(router: router, cache: cache)
-            if let unchanged = TransportDispatcher.gotoPositionUnchangedResult(
-                requestedPosition: requestedPosition,
-                beforeTransport: beforeTransport
-            ) {
-                return await finalizeTrace(unchanged, traceID: traceID)
-            }
-            let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(
-                    operation: "transport.goto_position",
-                    params: ["position": requestedPosition]
-                )
-            }
-            let finalized = await TransportDispatcher.finalizeGotoPositionResult(
-                result,
-                requestedPosition: requestedPosition,
-                beforeTransport: beforeTransport,
-                router: router,
-                cache: cache
+            let finalized = await TransportDispatcher.handleGotoPosition(
+                requestedPosition: "\(bar).1.1.1", router: router, cache: cache, traceID: traceID
             )
             return await finalizeTrace(finalized, traceID: traceID)
 
@@ -136,33 +118,9 @@ struct NavigateDispatcher: OperationTraceDispatching {
                         isError: true
                     ), traceID: traceID)
                 }
-                let beforeTransport = await TransportDispatcher.liveTransportState(router: router, cache: cache)
-                if let unchanged = TransportDispatcher.gotoPositionUnchangedResult(
-                    requestedPosition: target.position,
-                    beforeTransport: beforeTransport
-                ) {
-                    return await finalizeTrace(addingExtras(listExtras, to: unchanged), traceID: traceID)
-                }
-                var result = await withWriteBoundaryArmed(traceID) {
-                    await router.route(
-                        operation: "transport.goto_position",
-                        params: ["position": target.position]
-                    )
-                }
-                // canonical 마커는 응답 그대로. fallback/unknown 만 uncertainty
-                // 머신 가독으로 surface (HC State A/B 한정; State C 보존).
-                if !target.positionSource.isCanonical {
-                    let merged = mergeMarkerUncertainty(
-                        into: result.message, source: target.positionSource
-                    )
-                    result = result.isSuccess ? .success(merged) : .error(merged)
-                }
-                let finalized = await TransportDispatcher.finalizeGotoPositionResult(
-                    result,
-                    requestedPosition: target.position,
-                    beforeTransport: beforeTransport,
-                    router: router,
-                    cache: cache
+                let finalized = await TransportDispatcher.handleGotoPosition(
+                    requestedPosition: target.position, router: router, cache: cache,
+                    traceID: traceID, markerSource: target.positionSource
                 )
                 return await finalizeTrace(addingExtras(listExtras, to: finalized), traceID: traceID)
             }
@@ -552,6 +510,11 @@ struct NavigateDispatcher: OperationTraceDispatching {
             for key in ["name_write_failure_stage", "marker_text_catch_restored", "marker_text_window_closed", "playhead_moved", "playhead_restored", "playhead_restored_to",
                         "playhead_position"] {
                 if let value = step[key] { extras[key] = value }
+            }
+            typealias Outcome = AccessibilityChannel.RegionSelectionRestoreOutcome
+            if let made = (extras["region_selection"] as? String).flatMap(Outcome.init(rawValue:)),
+               let named = (step["region_selection"] as? String).flatMap(Outcome.init(rawValue:)) {
+                extras["region_selection"] = made.followed(by: named).rawValue
             }
             if !channelResultIsVerified(naming) { extras["name_error"] = step["hint"] ?? naming.message }
         }

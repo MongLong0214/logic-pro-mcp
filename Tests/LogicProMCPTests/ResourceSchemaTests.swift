@@ -86,7 +86,7 @@ private actor LiveTransportStateChannel: Channel {
         self.delayedStop = delayedStop
         self.duringRead = duringRead
         self.json = """
-            {"isPlaying":\(isPlaying),"isRecording":false,"tempo":\(tempo),"position":"1.1.1.1","timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":\(isCycleEnabled),"isMetronomeEnabled":true,"lastUpdated":"2026-06-19T02:17:42.000Z"}
+            {"isPlaying":\(isPlaying),"isRecording":false,"tempo":\(tempo),"position":"1.1.1.1","timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":\(isCycleEnabled),"observedCycleEnabled":\(isCycleEnabled),"isMetronomeEnabled":true,"lastUpdated":"2026-06-19T02:17:42.000Z"}
             """
     }
 
@@ -207,6 +207,7 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     let rows = try #require(envelope["data"] as? [[String: Any]])
     let row = try #require(rows.first)
     #expect(row["name"] as? String == "Lead")
+    #expect(row["pan"] == nil)
     let observed = try #require(row["panObserved"] as? Bool)
     #expect(!observed)
     let unread = try #require(envelope["pan_unread"] as? [String: Any])
@@ -273,6 +274,10 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     transport.isCycleEnabled = true
     transport.tempo = 128.5
     transport.position = "9.1.1.1"
+    transport.positionReadback = .init(value: transport.position, observedComponents: TransportPositionComponent.allCases)
+    transport.observedTempo = 128.5
+    transport.observedCycleEnabled = true
+    transport.lastUpdated = Date()
     transport.timePosition = "00:01:23.456"
     await cache.updateTransport(transport)
     await cache.updateDocumentState(true)
@@ -330,6 +335,7 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     await router.register(FailingTransportStateChannel(errorMessage: "AX unavailable", duringRead: {
         var state = TransportState()
         state.position = "42.1.1.1"
+        state.positionReadback = .init(value: state.position, observedComponents: TransportPositionComponent.allCases)
         state.lastUpdated = Date()
         await cache.updateTransport(state)
     }))
@@ -348,6 +354,7 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     staleTransport.isPlaying = true
     staleTransport.isRecording = true
     staleTransport.position = "96.1.1.1"
+    staleTransport.positionReadback = .init(value: staleTransport.position, observedComponents: TransportPositionComponent.allCases)
     staleTransport.lastUpdated = Date(timeIntervalSinceNow: -42)
     await cache.updateTransport(staleTransport)
     await cache.updateDocumentState(true)
@@ -401,8 +408,8 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     // sentinel). The envelope helper collapses to cache_age_sec:null in that case.
     let json = envelope["data"] as! [String: Any]
     let state = json["state"] as! [String: Any]
-    #expect(!((state["isPlaying"] as? Bool)!))
-    #expect(state["tempo"] as? Double == 120.0)
+    #expect(state["isPlaying"] == nil)
+    #expect(state["tempo"] == nil)
     #expect(!((json["has_document"] as? Bool)!))
 }
 
@@ -611,7 +618,6 @@ func testHealthResponseOmitsRemovedExternalClickDependencySection() async throws
     var project = ProjectInfo()
     project.name = "Commercial Mix"
     project.sampleRate = 48000
-    project.bitDepth = 32
     project.trackCount = 42
     project.filePath = "/tmp/commercial.logicx"
     await cache.updateProject(project)
@@ -628,7 +634,7 @@ func testHealthResponseOmitsRemovedExternalClickDependencySection() async throws
     let json = envelope["data"] as! [String: Any]
     #expect(json["name"] as? String == "Commercial Mix")
     #expect(json["sampleRate"] as? Int == 48000)
-    #expect(json["bitDepth"] as? Int == 32)
+    #expect(json["bitDepth"] == nil)
     #expect(json["trackCount"] as? Int == 42)
     #expect(json["filePath"] as? String == "/tmp/commercial.logicx")
     #expect(envelope["source"] != nil)
@@ -794,5 +800,35 @@ func testSystemHealthToolMatchesResource() async {
 
     await #expect(throws: MCPError.self) {
         try await ResourceHandlers.read(uri: "logic://unknown/resource", cache: cache, router: router)
+    }
+}
+
+@Test func singleTrackWaitsForPopulationAndSharesListEvidence() async throws {
+    let cache = StateCache()
+    let registry = TargetRegistry()
+    let router = ChannelRouter()
+    try await FeatureFlags.withAdr002TargetRefForTests(true) {
+        let single = try await ResourceHandlers.read(uri: "logic://tracks/0", cache: cache, router: router,
+            targetRegistry: registry, populateColdTracks: {
+                await cache.updateTracks([TrackState(id: 0, name: "Bass", type: .audio)])
+            })
+        let list = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: router,
+            targetRegistry: registry)
+        let row = try #require(sharedJSONObject(sharedResourceText(single)))
+        let envelope = try #require(sharedJSONObject(sharedResourceText(list)))
+        let rows = try #require(envelope["data"] as? [[String: Any]])
+        let first = try #require(rows.first)
+        #expect(row["data"] == nil)
+        #expect(row["track_ref"] as? String != nil)
+        #expect(row["cache_age_sec"] as? Double != nil)
+        for (key, value) in first { #expect((value as? NSObject) == (row[key] as? NSObject)) }
+        for key in ["fetched_at", "source", "readable", "ax_occluded"] {
+            let value = try #require(envelope[key] as? NSObject)
+            #expect(value == (row[key] as? NSObject))
+        }
+        let version = await cache.currentVersion(for: .tracks)
+        _ = await cache.deferUnidentifiedRail(ifCurrent: version, ambiguous: true)
+        let stale = try await ResourceHandlers.read(uri: "logic://tracks/0", cache: cache, router: router)
+        #expect(sharedJSONObject(sharedResourceText(stale))?["error"] as? String == "stale_snapshot")
     }
 }

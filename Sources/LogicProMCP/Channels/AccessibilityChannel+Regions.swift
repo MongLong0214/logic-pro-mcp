@@ -12,9 +12,8 @@ extension AccessibilityChannel {
     /// AXLayoutItem children whose AXHelp matches Logic's region-description pattern,
     /// and parse bar positions from the localized help string.
     ///
-    /// Track index is assigned by matching region Y-midpoint to the closest track-header
-    /// Y-midpoint. If no track headers can be read (e.g. scrolled offscreen), returns
-    /// index -1 so the caller can still see the regions.
+    /// A region midpoint must fall in exactly one row of the measured rail.
+    /// Unassigned regions remain visible with index -1 and incomplete coverage.
     /// What the AX region enumeration can see, and why it can never claim more.
     ///
     /// Logic exposes region layout items only for the part of the arrangement currently in view, so
@@ -108,13 +107,17 @@ extension AccessibilityChannel {
         /// this; the default best-effort walk cannot tell.
         var layoutTraversalIncomplete: Bool = false
 
+        /// A header or region gave no place, or a region stands in no single row. Every region is still read,
+        /// so a selection can be kept, but no row can be said to hold exactly these regions.
+        var rowsUnresolved: Bool = false
+
         /// #1733: the window's visible frame, so a caller can require a region to be wholly in view.
         var visibleFrame: CGRect? = nil
 
         /// `coversWholeArrangement`, the layout-item walk read every child list and role, and every
         /// layout item was classified: the evidence duplicate's readback needs.
         var coversWholePopulation: Bool {
-            coversWholeArrangement && !layoutTraversalIncomplete && layoutItemsWithUnreadableHelp == 0
+            coversWholeArrangement && !layoutTraversalIncomplete && !rowsUnresolved && layoutItemsWithUnreadableHelp == 0
         }
 
         /// Every header, region and help text in the tree read, wherever the window is scrolled, and no
@@ -282,7 +285,7 @@ extension AccessibilityChannel {
         return headerFrame.intersects(windowFrame)
     }
 
-    private static func classifyRegionKind(name: String, help: String) -> String {
+    static func classifyRegionKind(name: String, help: String) -> String {
         let searchable = "\(name) \(help)".lowercased()
         if AXLocalePolicy.regionKindDrummer.containsAny(in: searchable) {
             return "drummer"
@@ -361,37 +364,23 @@ extension AccessibilityChannel {
     static func trackContent(
         in window: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> Result<AXUIElement, RegionEnumerationError> {
-        let candidates = AXHelpers.findAllDescendants(
-            of: window, role: kAXGroupRole, maxDepth: 14, outsideContentTables: true, runtime: runtime.ax
-        )
-        var contentGroup: AXUIElement? = nil
-        var genericContentGroup: AXUIElement? = nil
-        var groupDescSamples: [String] = []
-        for g in candidates {
-            if AXHelpers.walkStopped { break }
-            let desc = AXHelpers.getDescription(g, runtime: runtime.ax) ?? ""
-            if !desc.isEmpty { groupDescSamples.append(desc) }
-            if isExplicitTrackContentDescription(desc) {
-                contentGroup = g
-                break
-            }
-            if genericContentGroup == nil, isGenericContentDescription(desc) {
-                genericContentGroup = g
-            }
+        let read = AXHelpers.landmark(in: window, role: kAXGroupRole as String, maxDepth: 14, runtime: runtime.ax) { _, description in
+            guard let description else { return .none }
+            if isExplicitTrackContentDescription(description) { return .exact }
+            if AXLogicProElements.isMixerLandmark(description) { return .foreign }
+            return isGenericContentDescription(description) ? .possible : .none
         }
         guard !AXHelpers.walkStopped else {
             return .failure(RegionEnumerationError("Region inventory interrupted before it could be read"))
         }
-        if contentGroup == nil {
-            contentGroup = genericContentGroup
-        }
-        guard let content = contentGroup else {
-            let detailed = groupDescSamples.prefix(20).map { s -> String in
+        guard let content = read.element else {
+            let detailed = read.descriptions.prefix(20).map { s -> String in
                 let bytes = s.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: ",")
                 return "'\(s)'(\(s.unicodeScalars.count)=\(bytes))"
             }.joined(separator: " | ")
+            let covered = UndrawnTrackList.isHiddenByMixer(in: window, runtime: runtime) ? UndrawnTrackList.hint + " " : ""
             return .failure(RegionEnumerationError(
-                "Track Content group not found (scanned \(candidates.count) AXGroups; landmarks: \(detailed)). Recovery hint: ensure the Tracks arrange area is visible and not replaced by a modal, editor, or plugin window."
+                covered + "Track Content group not found (scanned \(read.visited) AXGroups\(read.failure.map { "; an element answered AX status " + $0.diagnosticLabel } ?? ""); landmarks: \(detailed)). Recovery hint: ensure the Tracks arrange area is visible and not replaced by a modal, editor, or plugin window."
             ))
         }
         return .success(content)
@@ -421,6 +410,11 @@ extension AccessibilityChannel {
         } else {
             headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
         }
+        // The rail was searched in the whole window meanwhile; a content group that died of it is fetched again (LB-251).
+        var content = content
+        if !AXHelpers.answers(content, runtime: runtime.ax), case .success(let fresh) = trackContent(in: window, runtime: runtime) {
+            content = fresh
+        }
         var hasClosedStack = false
         let stackVisibilityGaps = headers.filter { header in
             let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax)
@@ -428,15 +422,16 @@ extension AccessibilityChannel {
             if stack.isStackHeader == false { return false }
             return !(stack.isStackHeader == true && stack.collapsed == false)
         }.count
-        let headerYs: [(index: Int, y: CGFloat)] = headers.enumerated().compactMap { pair in
-            guard let p = AXHelpers.getPosition(pair.element, runtime: runtime.ax),
-                  let s = AXHelpers.getSize(pair.element, runtime: runtime.ax) else { return nil }
-            return (pair.offset, p.y + s.height / 2)
+        let headerFrames = headers.map { frame(of: $0, runtime: runtime.ax) }
+        let railResolved = !railIncomplete && headerFrames.allSatisfy {
+            guard let rect = $0 else { return false }
+            return rect.height > 0 && rect.minY.isFinite && rect.maxY.isFinite
         }
 
         // #1692: a population claim walks with every child-list and role read checked. A failed
         // read is not an absent subtree, so the walk then counts as incomplete.
         var layoutTraversalIncomplete = railIncomplete
+        var rowsUnresolved = !railResolved
         let items: [AXUIElement]
         if requiringCompleteTraversal {
             switch AXHelpers.censusDescendantResult(
@@ -489,18 +484,18 @@ extension AccessibilityChannel {
             let (startBar, endBar) = parseRegionBars(from: help)
 
             var trackIndex = -1
-            if let pos = AXHelpers.getPosition(item, runtime: runtime.ax),
-               let size = AXHelpers.getSize(item, runtime: runtime.ax),
-               !headerYs.isEmpty {
-                let regionMidY = pos.y + size.height / 2
-                let best = headerYs.min(by: { abs($0.y - regionMidY) < abs($1.y - regionMidY) })
-                trackIndex = best?.index ?? -1
+            if railResolved, let rect = frame(of: item, runtime: runtime.ax), rect.height > 0 {
+                let hits = headerFrames.indices.filter { index in
+                    guard let row = headerFrames[index] else { return false }
+                    return row.minY <= rect.midY && rect.midY < row.maxY
+                }
+                if hits.count == 1 { trackIndex = hits[0] }
             }
+            if trackIndex < 0 { rowsUnresolved = true }
 
             let kind: String
             if startBar > 0, endBar >= startBar, classifyRegionKind(name: "", help: help) == "unknown" {
-                // Nearest Y alone is weak evidence when a header failed to read.
-                if !railIncomplete, headerYs.count == headers.count, trackKinds[trackIndex] == nil {
+                if trackIndex >= 0, trackKinds[trackIndex] == nil {
                     trackKinds[trackIndex] = regionTrackKind(trackIndex, headers: headers, window: window, runtime: runtime)
                 }
                 kind = trackKinds[trackIndex] ?? "unknown"
@@ -522,7 +517,7 @@ extension AccessibilityChannel {
         }
         let visibleFrame: CGRect?
         if requiringWholePage {
-            guard requiringCompleteTraversal, nonRegionCount == 0,
+            guard requiringCompleteTraversal, !layoutTraversalIncomplete, !rowsUnresolved, nonRegionCount == 0,
                   let page = wholeArrangePage(window: window, content: content, headers: headers,
                                               regions: regions, runtime: runtime) else {
                 return .failure(RegionEnumerationError("Cannot verify a complete, focused Tracks page"))
@@ -545,7 +540,7 @@ extension AccessibilityChannel {
             regionItemsOutsideViewport: regionItemsOutsideViewport,
             trackHeadersWithStackVisibilityGaps: stackVisibilityGaps, hasClosedStack: hasClosedStack,
             layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp,
-            layoutTraversalIncomplete: layoutTraversalIncomplete,
+            layoutTraversalIncomplete: layoutTraversalIncomplete, rowsUnresolved: rowsUnresolved,
             visibleFrame: visibleFrame
         ))
     }
@@ -735,6 +730,9 @@ extension AccessibilityChannel {
     /// bar numbers through a live enumeration, which cannot distinguish "the pattern is wrong"
     /// from "the region moved".
     static func parseRegionBars(from help: String) -> (Int, Int) {
+        #if DEBUG
+        LanguageTrace.parses("regionBars", help)
+        #endif
         // One row, ten locales, `AXLocalePolicy.regionBarsSentence`. What stood here was four
         // hand-written regexes -- Korean, English, Japanese, German -- each added the day somebody
         // hit its absence, and each independently working out that `%@` expands to a number AND a

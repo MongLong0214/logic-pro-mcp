@@ -6,6 +6,7 @@ extension AccessibilityChannel {
     /// A held passive focus plus this Mixer's actual selected-child relationship
     /// can also start an explicitly owned, exposed-header observation.
     final class HeldSelectionAssociation: @unchecked Sendable {
+        var waitForMixerSelection: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
         private static let selectionSettlementDelays: [Duration] = [
             .milliseconds(30), .milliseconds(30), .milliseconds(30),
             .milliseconds(120), .milliseconds(240), .milliseconds(480),
@@ -113,6 +114,11 @@ extension AccessibilityChannel {
         let viewportPaths: [[AXUIElement]]
         private var expectedViewport: [ViewportControl]
         private var expectedMixerViewport: MixerViewportGeometry?
+        /// Only the reading of a whole wide Mixer uses a bar in its own gutter: it has to go to the middle and back.
+        /// For a selection the frames of the strips say whether they moved. When the bar was used there too, a session
+        /// of 4 tracks was scrolled and the write refused (13.0.1, set_send_output_verified).
+        private var usesGutterBar = false
+        private let stackScroll: StackSelection?
         private var expectedIndex: Int
         private var expectedFocus: AXUIElement
         private var originalSelectedChild: AXUIElement?
@@ -411,7 +417,8 @@ extension AccessibilityChannel {
               retainedTrackBindings: [AXTrackBinding.Binding]? = nil,
               restorationBaseline: HeldSelectionAssociation? = nil,
               retainedMixerSource: AXMixerStripBinding.Binding? = nil,
-              requiresFrontmost: Bool = true,
+              requiresFrontmost: Bool = true, stackScroll: StackSelection? = nil,
+              entryRefused: (String) -> Void = { _ in },
               rejectedMixerFocus: (AXUIElement) -> Void = { _ in }) {
             // The existing foreground AX probe requires this CLI process's
             // window-server connection; a missing/foreign PID still refuses.
@@ -419,6 +426,7 @@ extension AccessibilityChannel {
             var step = "window"
             func at(_ next: String) -> Bool { step = next; return true }
             func refuse() {
+                entryRefused(step)
                 // For the log only: it must not read Help, which can move the focus.
                 let outer = AXHelpers.HelpReadGuard.current
                 AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { outer?.stopped == true })) {
@@ -454,7 +462,8 @@ extension AccessibilityChannel {
                       }
                   }) ?? true,
                   at("one_selected_track"),
-                  let selected = Self.exclusiveIndex(headers, ax: logic.ax),
+                  let selected = stackScroll?.rail.selected.firstIndex(of: true) ?? Self.exclusiveIndex(headers, ax: logic.ax),
+                  stackScroll.map({ Self.same($0.rail.headers, headers) }) ?? true,
                   at("keyboard_focus"),
                   let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax),
                   retainedHeaderFocus.map({ CFEqual($0.focus, focus) && CFEqual($0.window, window)
@@ -463,7 +472,8 @@ extension AccessibilityChannel {
             guard let entry = Self.entryMixer(focus: focus, window: window, railPath: railPath,
                     allowsMixerGroupEntry: allowsMixerGroupEntry,
                     logic: logic, allowsSelectedChildRailEntry: allowsSelectedChildRailEntry,
-                    retainedHeaderFocus: retainedHeaderFocus, retainedMixer: retainedMixerSource?.mixer) else {
+                    retainedHeaderFocus: retainedHeaderFocus, retainedMixer: retainedMixerSource?.mixer,
+                    enteringGroup: { step = "entry_mixer_group" }) else {
                 rejectedMixerFocus(focus)
                 refuse()
                 return nil
@@ -489,6 +499,7 @@ extension AccessibilityChannel {
                   let recordPath = Self.path(activity.record, to: window, ax: logic.ax),
                   playPath.contains(where: { CFEqual($0, activity.controlBar) }),
                   recordPath.contains(where: { CFEqual($0, activity.controlBar) }) else { refuse(); return nil }
+            self.stackScroll = stackScroll
             self.requiresFrontmost = requiresFrontmost
             self.logic = logic; self.app = app; self.pid = pid; self.window = window
             self.title = title; self.document = document; self.rail = rail; self.railPath = railPath; self.headers = headers
@@ -522,22 +533,27 @@ extension AccessibilityChannel {
                       baseline.transport.isPlaying == activity.isPlaying,
                       baseline.transport.isRecording == activity.isRecording else { return nil }
             }
-            if originalRailFocus != nil {
+            if let stackScroll {
+                guard CFEqual(stackScroll.mixer, mixer), Self.same(stackScroll.strips, strips) else { return nil }
+                originalSelectedChild = stackScroll.selected.first
+                expectedSelectedChild = originalSelectedChild
+            } else if originalRailFocus != nil {
                 // A passive rail focus is never a fallback focus/strip pair.
                 // This entry needs this exact Mixer's actual held relationship.
                 guard case .observed(let child) = selectedChildRead() else {
+                    entryRefused("entry_selected_child")
                     Log.info("association_refusal reason=unverified_relationship step=entry_selected_child", subsystem: "ax")
                     return nil
                 }
                 originalSelectedChild = child; expectedSelectedChild = child
             }
             entryCheckpoint = "entry_selection"
-            guard permitsRead() else { return nil }
+            guard permitsRead() else { entryRefused(entryCheckpoint ?? "entry_selection"); return nil }
             entryCheckpoint = nil
             let selection = kAXSelectedChildrenAttribute as String
             guard AXHelpers.isAttributeSettable(rail, selection, runtime: logic.ax) == true
                 || (allowsMixerGroupEntry && AXHelpers.isAttributeSettable(mixer, selection, runtime: logic.ax) == true)
-            else { return nil }
+            else { entryRefused("entry_settable"); return nil }
         }
 
         private static func entryMixer(focus: AXUIElement, window: AXUIElement,
@@ -545,10 +561,11 @@ extension AccessibilityChannel {
                                        logic: AXLogicProElements.Runtime,
                                        allowsSelectedChildRailEntry: Bool,
                                        retainedHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?,
-                                       retainedMixer: AXUIElement?) -> (mixer: AXUIElement, groupPath: [AXUIElement]?)? {
+                                       retainedMixer: AXUIElement?, enteringGroup: () -> Void) -> (mixer: AXUIElement, groupPath: [AXUIElement]?)? {
             guard allowsSelectedChildRailEntry,
                   railPath.contains(where: { CFEqual($0, focus) }) || retainedHeaderFocus != nil else {
                 if allowsMixerGroupEntry, AXHelpers.getRole(focus, runtime: logic.ax) == kAXGroupRole as String {
+                    enteringGroup()
                     // The legacy enumeration returns *all* children when none are layout
                     // items. A focused Mixer pane or toolbar would become a fake strip.
                     // Bind the area instead, without asking for focus-moving Help.
@@ -1327,9 +1344,14 @@ extension AccessibilityChannel {
             return true
         }
 
+        private func passiveSelectionHeld() -> Bool {
+            if let stackScroll { return stackScroll.selectionsMatch(logic) }
+            return Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex
+        }
+
         private func passiveReadBegins() -> Bool {
             guard !lost, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-                  Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else {
+                  passiveSelectionHeld() else {
                 return lose()
             }
             markEntry("entry_focus")
@@ -1337,7 +1359,7 @@ extension AccessibilityChannel {
         }
 
         private func passiveReadEnds() -> Bool {
-            guard Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex,
+            guard passiveSelectionHeld(),
                   let final: AXUIElement = AXHelpers.getAttribute(app,
                     kAXFocusedUIElementAttribute as String, runtime: logic.ax) else {
                 return lose()
@@ -1918,9 +1940,11 @@ extension AccessibilityChannel {
         private func selectedChildCustodyMatches() -> Bool {
             guard let expectedSelectedChild else { return true }
             markEntry("entry_selected_child")
-            guard case .observed(let child) = selectedChildRead(), CFEqual(child, expectedSelectedChild),
-                  Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex,
-                  let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
+            if stackScroll == nil {
+                guard case .observed(let child) = selectedChildRead(), CFEqual(child, expectedSelectedChild),
+                      Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else { return lose() }
+            }
+            guard let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
                     runtime: logic.ax), CFEqual(focus, expectedFocus), passiveAssociationFocusMatches(focus),
                   railMetadataRetainsStripCustody() else { return lose() }
             markEntry("entry_final_window")
@@ -2187,7 +2211,7 @@ extension AccessibilityChannel {
             mixer: AXUIElement,
             path: [AXUIElement],
             runtime: AXLogicProElements.Runtime,
-            horizontal: Bool, conflict: () -> Void = {}
+            horizontal: Bool, gutter: Bool = false, conflict: () -> Void = {}
         ) -> MixerViewportPosition? {
             // Owned geometry capture and its availability probe use this
             // non-Help sampler. Complete ownership checks bracket axis/value reads and
@@ -2213,8 +2237,19 @@ extension AccessibilityChannel {
                   visible.height > (horizontal ? 17 : 0) else { return nil }
             // This point discovers a native object; its coordinates grant no
             // action authority. Logic omits this bar from its owner's children.
-            let point = horizontal ? CGPoint(x: visible.midX, y: visible.maxY - 7)
-                : CGPoint(x: visible.maxX - 7, y: visible.midY)
+            var points = [horizontal ? CGPoint(x: visible.midX, y: visible.maxY - 7)
+                : CGPoint(x: visible.maxX - 7, y: visible.midY)]
+            // With "Show scroll bars: Always", as with a mouse attached, the bar has a gutter of its own beside the
+            // strips (13.0.1: 17 points). Its thumb is an AXButton 3 points in, so the edge is what names the bar.
+            let shown = windowFrame.intersection(ownerFrame)
+            if gutter, horizontal, !shown.isNull, shown.maxY - mixerFrame.maxY >= 8 {
+                points.append(CGPoint(x: visible.midX, y: mixerFrame.maxY + 2))
+            }
+            let barRoles = [kAXScrollBarRole as String, kAXValueIndicatorRole as String]
+            guard let point = points.first(where: { point in
+                guard case .success(let hit?) = hitTest(app, point) else { return false }
+                return AXHelpers.getRole(hit, runtime: runtime.ax).map(barRoles.contains) == true
+            }) else { return nil }
             let orientation = horizontal ? kAXHorizontalOrientationValue as String : kAXVerticalOrientationValue as String
             guard case .success(let hit?) = hitTest(app, point), let hitFrame = frame(hit), hitFrame.contains(point),
                   let hitWindow: AXUIElement = AXHelpers.getAttribute(hit, kAXWindowAttribute as String, runtime: runtime.ax),
@@ -2263,11 +2298,11 @@ extension AccessibilityChannel {
             headers: [AXUIElement],
             strips: [AXUIElement],
             document: String,
-            runtime: AXLogicProElements.Runtime
+            runtime: AXLogicProElements.Runtime, gutter: Bool = false
         ) -> MixerViewportGeometry? {
             var conflictingHorizontal = false
             let horizontalBefore = mixerViewportPosition(app: app, window: window,
-                mixer: mixer, path: path, runtime: runtime, horizontal: true, conflict: { conflictingHorizontal = true })
+                mixer: mixer, path: path, runtime: runtime, horizontal: true, gutter: gutter, conflict: { conflictingHorizontal = true })
             let verticalBefore = mixerViewportPosition(app: app, window: window,
                 mixer: mixer, path: path, runtime: runtime, horizontal: false)
             var frames: [CGRect] = []
@@ -2280,7 +2315,7 @@ extension AccessibilityChannel {
                 frames.append(CGRect(origin: point, size: size))
             }
             let horizontalAfter = mixerViewportPosition(app: app, window: window,
-                mixer: mixer, path: path, runtime: runtime, horizontal: true, conflict: { conflictingHorizontal = true })
+                mixer: mixer, path: path, runtime: runtime, horizontal: true, gutter: gutter, conflict: { conflictingHorizontal = true })
             let verticalAfter = mixerViewportPosition(app: app, window: window,
                 mixer: mixer, path: path, runtime: runtime, horizontal: false)
             guard MixerViewportGeometry.heldPosition(horizontalBefore, horizontalAfter),
@@ -2294,13 +2329,19 @@ extension AccessibilityChannel {
         private func mixerViewportPosition(horizontal: Bool) -> MixerViewportPosition? {
             guard !lost else { return nil }
             return Self.mixerViewportPosition(app: app, window: window, mixer: mixer,
-                path: path, runtime: logic, horizontal: horizontal)
+                path: path, runtime: logic, horizontal: horizontal, gutter: usesGutterBar)
+        }
+
+        /// Where a wide Mixer stands before every strip of it is brought into view, with the bar that does it.
+        func wholeMixerGeometry() -> MixerViewportGeometry? {
+            usesGutterBar = true
+            return observedMixerViewportGeometry()
         }
 
         func observedMixerViewportGeometry() -> MixerViewportGeometry? {
             guard permitsRead(), let geometry = Self.observedMixerViewportGeometry(
                 app: app, window: window, mixer: mixer, path: path, headers: headers,
-                strips: strips, document: document, runtime: logic), permitsRead() else { return nil }
+                strips: strips, document: document, runtime: logic, gutter: usesGutterBar), permitsRead() else { return nil }
             return geometry
         }
 
@@ -2362,10 +2403,15 @@ extension AccessibilityChannel {
 
             /// The one horizontal distance every strip moved by, 0 when nothing moved, nil for any other change.
             func horizontalMove(to now: Self) -> CGFloat? {
-                guard window == now.window, mixer == now.mixer, strips.count == now.strips.count,
-                      let first = strips.first, let moved = now.strips.first else { return nil }
+                guard window == now.window, mixer == now.mixer else { return nil }
+                return Self.horizontalMove(strips, now.strips)
+            }
+
+            static func horizontalMove(_ strips: [CGRect], _ current: [CGRect]) -> CGFloat? {
+                guard strips.count == current.count,
+                      let first = strips.first, let moved = current.first else { return nil }
                 let shift = moved.minX - first.minX
-                return zip(strips, now.strips).allSatisfy {
+                return zip(strips, current).allSatisfy {
                     $0.size == $1.size && $0.minY == $1.minY && $1.minX - $0.minX == shift
                 } ? shift : nil
             }
@@ -2435,16 +2481,20 @@ extension AccessibilityChannel {
 
         /// The installed Scroll To menu exposes existing physical rows without
         /// selecting a channel, synthesizing keys or changing a routing value.
-        /// Success still requires the exact original layout and native census.
+        /// Only route readers that independently verify every peer may accept horizontal drift.
         /// `drawingAll`: a strip that Logic made new has no insert names before it was once in
         /// view (LB-204). The Mixer then has to visit both ends before it returns.
         func recoverMixerReadability(
             restoring original: MixerViewportGeometry,
             onlyLeaf: String? = nil,
             drawingAll: Bool = false,
+            allowHorizontalMove: Bool = false,
+            unreadRoutes: () -> [Int] = { [] },
+            readShown: () async -> Void = {},
             referenceIsCurrent: @Sendable () async -> Bool,
             stoppingWhen stop: @Sendable () -> Bool
         ) async -> Bool {
+            let originalStrips = strips
             var recoveryStage = "original_geometry", recovered = false
             scrollLandedElsewhere = false
             // With one leaf no scroll bar was read before, and one can appear while the Mixer scrolls.
@@ -2561,12 +2611,43 @@ extension AccessibilityChannel {
             let clippedStart = original.frames.first.flatMap { first in
                 AXHelpers.getPosition(mixer, runtime: logic.ax).map { first.minX < $0.x }
             } == true
-            var outputPosition: CGFloat?
             var firstEnd: MixerViewportGeometry?
             let ends = Self.scrollEnds(drawingAll: drawingAll, clippedStart: clippedStart)
-            for (name, labels) in ends.map({ ($0, $0 == "output" ? AXLocalePolicy.mixerScrollToOutputsMenuItem
-                                                                 : AXLocalePolicy.mixerTypeFilterAudio) })
-                where onlyLeaf == nil || onlyLeaf == name {
+            // LB-235: the Master can stand beyond the Outputs bank. Keep the
+            // original two endpoints for the way-back calculation.
+            var visits = ends
+            if onlyLeaf == nil, drawingAll, unreadRoutes().contains(original.frames.count - 1) {
+                visits.insert("master", at: 1)
+            }
+            func visitMiddle() async -> Bool {
+                // Visit only unresolved intermediate banks, before the final
+                // menu action restores the end. Never set a faded or replaced bar.
+                guard !unreadRoutes().isEmpty,
+                      let start = observedMixerViewportGeometry(), let bar = start.horizontal,
+                      !start.conflictingHorizontalControl else { return true }
+                let stops = Self.middleStops(frames: start.frames, width: bar.mixerFrame.width, missing: unreadRoutes())
+                for value in stops where !unreadRoutes().isEmpty {
+                    guard await referenceIsCurrent(), scopeHeld(), childMenus(view)?.isEmpty == true,
+                          let live = observedMixerViewportGeometry(), !live.conflictingHorizontalControl,
+                          let current = live.horizontal, bar.sameControlAndLayout(as: current),
+                          MixerLayout.horizontalMove(start.frames, live.frames) != nil,
+                          !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { break }
+                    effects.attempted.append("mixer_horizontal_viewport")
+                    guard AXHelpers.setAttribute(current.control, kAXValueAttribute as String,
+                              NSNumber(value: value), runtime: logic.ax) else { break }
+                    effects.changed.append("mixer_horizontal_viewport")
+                    guard scopeHeld(), let moved = observedMixerViewportGeometry(),
+                          !moved.conflictingHorizontalControl,
+                          MixerLayout.horizontalMove(start.frames, moved.frames) != nil else { return false }
+                    await readShown()
+                }
+                return true
+            }
+            for name in visits where onlyLeaf == nil || onlyLeaf == name {
+                if onlyLeaf == nil, name == ends.last, !(await visitMiddle()) { return false }
+                if name == "master", !unreadRoutes().contains(original.frames.count - 1) { continue }
+                let labels = name == "master" ? AXLocalePolicy.mixerTypeFilterMasterVCA
+                    : (name == "output" ? AXLocalePolicy.mixerScrollToOutputsMenuItem : AXLocalePolicy.mixerTypeFilterAudio)
                 recoveryStage = name + "_view_action"
                 guard childMenus(view)?.isEmpty == true,
                       AXHelpers.getAttribute(view, kAXEnabledAttribute as String, runtime: logic.ax) as Bool? == true,
@@ -2580,11 +2661,13 @@ extension AccessibilityChannel {
                 var roots: [AXUIElement]?
                 let openDeadline = ContinuousClock.now.advanced(by: .milliseconds(timing.popupOpenTimeoutMs))
                 repeat {
+                    let last = ContinuousClock.now >= openDeadline
                     guard scopeHeld() else { recoveryStage = name + "_root_scope"; return false }
                     roots = childMenus(view)
                     if roots?.count == 1 { break }
                     guard roots?.isEmpty == true else { recoveryStage = name + "_root_ownership"; return false }
-                    guard ContinuousClock.now < openDeadline else { recoveryStage = name + "_root_timeout"; return false }
+                    guard !last, !AXHelpers.controlLookupStopped else { recoveryStage = name + "_root_timeout"; return false }
+                    if ContinuousClock.now >= openDeadline { continue }
                     do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
                 } while true
                 guard let roots, roots.count == 1, let root = roots.first else { return false }
@@ -2594,7 +2677,8 @@ extension AccessibilityChannel {
                 recoveryStage = name + "_scoped_leaf"
                 guard let scrollTo = uniqueItem(in: root, matching: AXLocalePolicy.mixerScrollToMenuItem),
                       let submenus = childMenus(scrollTo), submenus.count == 1, let submenu = submenus.first,
-                      let leaf = uniqueItem(in: submenu, matching: labels),
+                      !stop() else { await cancelOwnedRoot(root); return false }
+                guard let leaf = uniqueItem(in: submenu, matching: labels),
                       AXHelpers.getAttribute(leaf, kAXEnabledAttribute as String, runtime: logic.ax) as Bool? == true,
                       logic.ax.actionNames(leaf).contains(kAXPressAction as String),
                       let currentRoots = childMenus(view), currentRoots.count == 1,
@@ -2602,7 +2686,9 @@ extension AccessibilityChannel {
                       scopeHeld(),
                       await referenceIsCurrent(), !stop(),
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
-                    await cancelOwnedRoot(root); return false
+                    await cancelOwnedRoot(root)
+                    if name == "master", childMenus(view)?.isEmpty == true, scopeHeld() { continue }
+                    return false
                 }
                 guard AXHelpers.performAction(leaf, kAXPressAction as String, runtime: logic.ax) else {
                     await cancelOwnedRoot(root); return false
@@ -2610,9 +2696,11 @@ extension AccessibilityChannel {
                 recoveryStage = name + "_closed_root"
                 let closeDeadline = ContinuousClock.now.advanced(by: .milliseconds(timing.popupCloseTimeoutMs))
                 repeat {
+                    let last = ContinuousClock.now >= closeDeadline
                     guard scopeHeld() else { return false }
                     if childMenus(view)?.isEmpty == true { break }
-                    guard ContinuousClock.now < closeDeadline else { await cancelOwnedRoot(root); return false }
+                    guard !last, !AXHelpers.controlLookupStopped else { await cancelOwnedRoot(root); return false }
+                    if ContinuousClock.now >= closeDeadline { continue }
                     do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
                 } while true
                 guard childMenus(view)?.isEmpty == true, scopeHeld() else { return false }
@@ -2636,7 +2724,6 @@ extension AccessibilityChannel {
                             } ?? false
                             if !faded { firstEnd = observed }
                         }
-                        outputPosition = observed?.frames.first?.minX
                         if observed.map(landed) == true {
                             returned = true
                             break
@@ -2644,10 +2731,11 @@ extension AccessibilityChannel {
                         if ContinuousClock.now >= end { break }
                         do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
                     } while true
-                    if returned { break }
+                    if returned { await readShown(); break }
                 } else if onlyLeaf == nil, original.horizontal == nil, name == ends.first {
                     firstEnd = observedMixerViewportGeometry()
                 }
+                await readShown()
             }
             recoveryStage = "final_geometry_read"
             guard var final = observedMixerViewportGeometry() else { return false }
@@ -2665,8 +2753,11 @@ extension AccessibilityChannel {
                       }) else { return nil }
                 guard let a = firstEnd.horizontal else {
                     // Outputs may stop short of 1. This span is only a first estimate.
-                    guard finish > start else { return nil }
-                    let estimate = b.value + Double((finish - x) / (finish - start))
+                    // When Audio was first and its bar faded, use the fraction of
+                    // the observed Outputs value. Verify the estimate on the row.
+                    let estimate = finish > start
+                        ? b.value + Double((finish - x) / (finish - start))
+                        : b.value * Double((start - x) / (start - finish))
                     guard (0...1).contains(estimate) else { return nil }
                     return b.with(value: estimate)
                 }
@@ -2712,9 +2803,14 @@ extension AccessibilityChannel {
                       zip(original.frames, final.frames).allSatisfy({ a, b in
                     a.size == b.size && b.minX - a.minX == deltaX && b.minY - a.minY == deltaY
                 }), await referenceIsCurrent(),
-                      let deciding = observedMixerViewportGeometry(), deciding.hasSameViewportPosition(as: final),
-                      // The bar that is written has to be read in this very moment; one that faded is not written.
-                      let live = horizontal ? deciding.horizontal : deciding.vertical,
+                      let deciding = observedMixerViewportGeometry(), deciding.hasSameViewportPosition(as: final)
+                else { return false }
+                // Never write a faded control. Route readers can still verify a stable row below.
+                if horizontal, allowHorizontalMove, deciding.horizontal == nil {
+                    final = deciding
+                    break
+                }
+                guard let live = horizontal ? deciding.horizontal : deciding.vertical,
                       MixerViewportGeometry.samePosition(live, after),
                       childMenus(view)?.isEmpty == true, scopeHeld(),
                       !stop(),
@@ -2723,9 +2819,15 @@ extension AccessibilityChannel {
                 effects.attempted.append(effect)
                 let accepted = AXHelpers.setAttribute(live.control, kAXValueAttribute as String,
                     NSNumber(value: before.value), runtime: logic.ax)
-                guard let restored = observedMixerViewportGeometry(),
-                      let position = horizontal ? restored.horizontal : restored.vertical,
-                      accepted, position.sameControlAndLayout(as: before),
+                guard let restored = observedMixerViewportGeometry(), accepted else { return false }
+                if horizontal, allowHorizontalMove, restored.horizontal == nil {
+                    guard !restored.conflictingHorizontalControl, scopeHeld(),
+                          childMenus(view)?.isEmpty == true else { return false }
+                    final = restored
+                    break
+                }
+                guard let position = horizontal ? restored.horizontal : restored.vertical,
+                      position.sameControlAndLayout(as: before),
                       // AX can store the interpolated Double as a Float. Strip coordinates remain exact.
                       (horizontal && original.horizontal == nil
                           ? Float(position.value) == Float(before.value) : position.value == before.value),
@@ -2738,12 +2840,12 @@ extension AccessibilityChannel {
                 guard zip(zip(original.frames, final.frames), restored.frames).allSatisfy({ prior, current in
                     let (baseline, previous) = prior
                     return current.size == previous.size && (horizontal
-                        ? current.minX - baseline.minX == (estimating ? residual : 0) && current.minY == previous.minY
+                        ? current.minX - baseline.minX == (estimating || allowHorizontalMove ? residual : 0) && current.minY == previous.minY
                         : current.minY == baseline.minY && current.minX == previous.minX)
                 }) else { return false }
                 if estimating, residual != 0 {
                     let travel = currentFirst.minX - moved.minX
-                    guard travel > 0, position.value > after.value else { return false }
+                    guard travel != 0, (travel > 0) == (position.value > after.value) else { return false }
                     let value = after.value + (position.value - after.value) * Double(deltaX / travel)
                     guard (0...1).contains(value), Float(value) != Float(position.value) else { return false }
                     correction = position.with(value: value)
@@ -2752,13 +2854,13 @@ extension AccessibilityChannel {
                 final = restored
             }
             recoveryStage = "final_strip_frames"
-            guard landed(final) else {
-                scrollLandedElsewhere = true
-                let changed = zip(original.frames, final.frames).enumerated().compactMap { index, pair in
-                    pair.0 == pair.1 ? nil : "\(index):\(pair.0)->\(pair.1)"
-                }.joined(separator: ";")
-                Log.info("Owned Mixer recovery layout differs: output_x=\(String(describing: outputPosition)) \(changed)", subsystem: "ax")
-                return false
+            let shifted = !landed(final)
+            if shifted {
+                guard !final.conflictingHorizontalControl,
+                      MixerViewportGeometry.agrees(original.vertical, final.vertical),
+                      let move = MixerLayout.horizontalMove(original.frames, final.frames), move != 0, move.isFinite,
+                      let settled = observedMixerViewportGeometry(), settled.hasSameViewportPosition(as: final),
+                      childMenus(view)?.isEmpty == true, scopeHeld() else { return false }
             }
             recoveryStage = "final_viewport_read"
             guard let current = currentViewport() else { return false }
@@ -2769,10 +2871,38 @@ extension AccessibilityChannel {
             recoveryStage = "final_reference"
             guard await referenceIsCurrent() else { return false }
             recoveryStage = "final_native_custody"
-            guard permitsRead() else { return false }
-            effects.restoration = "restored"
+            guard !stop(), permitsRead(), !stop() else { return false }
+            if shifted {
+                guard Self.same(originalStrips, strips), let old = original.frames.first,
+                      let new = final.frames.first else { return false }
+                scrollLandedElsewhere = true
+                guard allowHorizontalMove else { return false }
+                effects.changed.append("mixer_horizontal_viewport")
+                effects.mixerOriginBefore = [Double(old.minX), Double(old.minY)]
+                effects.mixerOriginAfter = [Double(new.minX), Double(new.minY)]
+                effects.restoration = "partially_restored"
+            } else {
+                effects.restoration = "restored"
+            }
             recovered = true
             return true
+        }
+
+        static func middleStops(frames: [CGRect], width: CGFloat, missing: [Int]) -> [Double] {
+            guard let first = frames.first, let last = frames.last, width > first.width else { return [] }
+            let travel = last.maxX - first.minX - width
+            guard travel > width else { return [] }
+            var stops: [Double] = []
+            var edge = first.minX + width
+            for i in missing.sorted() where frames.indices.contains(i) {
+                let frame = frames[i]
+                guard frame.maxX > edge, frame.minX < last.maxX - width else { continue }
+                let offset = frame.minX - first.minX
+                guard offset > 0, offset < travel else { continue }
+                stops.append(Double(offset / travel))
+                edge = frame.minX + width
+            }
+            return stops
         }
 
         /// Outputs, then Audio. A Mixer that already stands at Outputs does not move for the first
@@ -2945,6 +3075,7 @@ extension AccessibilityChannel {
                             requestedMixerCandidates: [AXUIElement] = [],
                             allView: Bool = false, owners: Set<Int>? = nil, headerOnly: Bool = false, pressHeader: Bool = false,
                             withinBudget: () -> Bool = { true }) async -> Bool {
+            guard stackScroll == nil else { return false }
             let useMixer = !headerOnly && (railSelectionProvenNoEffect || mixerFirst)
             if !useMixer && !pressHeader {
                 beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")
@@ -3256,13 +3387,13 @@ extension AccessibilityChannel {
                     // On 7801 the header can follow the child by 46 ms.
                     if selectedIndex == expectedIndex, selectedIndex != index,
                        attempt < Self.selectionSettlementDelays.count {
-                        do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
+                        do { try await waitForMixerSelection(Self.selectionSettlementDelays[attempt]) } catch { return false }
                         continue
                     }
                     guard focusLanded, let focus = observedFocus,
                           let afterViewport = observedCurrentViewport() else {
                         if (focusLanded || pendingFocus), attempt < Self.selectionSettlementDelays.count {
-                            do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
+                            do { try await waitForMixerSelection(Self.selectionSettlementDelays[attempt]) } catch { return false }
                             continue
                         }
                         return false
@@ -3318,7 +3449,7 @@ extension AccessibilityChannel {
                 let nominated = selectedIndex.map { owners?.contains($0) ?? ($0 == index) } ?? false
                 let inFlight = selectedIndex == nil || (nominated && selectedChild.map({ CFEqual($0, precedingChild) }) != false)
                 if inFlight, attempt < Self.selectionSettlementDelays.count {
-                    do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
+                    do { try await waitForMixerSelection(Self.selectionSettlementDelays[attempt]) } catch { return false }
                     continue
                 }
                 // A successful no-op or a transition to a different exact
@@ -3327,7 +3458,7 @@ extension AccessibilityChannel {
                     return false
                 }
                 if attempt < Self.selectionSettlementDelays.count {
-                    do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
+                    do { try await waitForMixerSelection(Self.selectionSettlementDelays[attempt]) } catch { return false }
                 }
             }
             return false
@@ -3716,25 +3847,33 @@ extension AccessibilityChannel {
             return true
         }
 
-        // A complete, flat, one-to-one order corroborated by the selected
+        // A complete, one-to-one order corroborated by the selected
         // pair. Never use partial matches to fill holes in a challenged walk.
-        func orderedPairs(_ population: SessionPopulationObservation.FreshPopulation) -> [Pair]? {
+        func orderedPairs(_ population: SessionPopulationObservation.FreshPopulation, allowingStacks: Bool = false) -> [Pair]? {
             guard population.mixerPresentation?.mode == "tracks", let tracks = population.tracks,
-                  population.fileTrackCount == tracks.count, population.trackGap == nil,
+                  population.fileTrackCount == tracks.count || (allowingStacks && population.savedDepths?.count == tracks.count),
+                  population.trackGap == nil,
                   let rows = population.strips, rows.count >= tracks.count,
-                  Set(rows.compactMap(\.name)).count == rows.count,
+                  rows.allSatisfy({ $0.name?.isEmpty == false }),
                   tracks.indices.allSatisfy({ i in
-                      tracks[i].isStackHeader == false && tracks[i].name.utf8.elementsEqual((rows[i].name ?? "").utf8)
-                  }), let pairs = reportPairs(population), pairs.count == tracks.count else { return nil }
+                      (tracks[i].isStackHeader == false || (allowingStacks && population.savedDepths != nil))
+                          && tracks[i].name.utf8.elementsEqual((rows[i].name ?? "").utf8)
+                  }), let pairs = reportPairs(population, ordered: true), pairs.count == tracks.count else { return nil }
             return pairs.map { Pair(track: $0.track, strip: $0.strip, source: "held_unique_order_selected_child") }
         }
 
         // Bracketed and shared labels are nominations only. A public report
         // takes just the unique anchors, then challenges unresolved children.
         static func reportMatches(headers: [String], strips: [String], mode: String,
-                                  selected: Int, child: Int, navigating: Bool = false, anchorsOnly: Bool = false) -> [Int: Int]? {
+                                  selected: Int, child: Int, navigating: Bool = false, anchorsOnly: Bool = false, ordered: Bool = false) -> [Int: Int]? {
             guard ["all", "tracks"].contains(mode), headers.indices.contains(selected),
                   strips.indices.contains(child), !headers.contains(""), !strips.contains("") else { return nil }
+            if ordered {
+                guard mode == "tracks", selected == child, strips.count >= headers.count,
+                      headers.indices.allSatisfy({ headers[$0].utf8.elementsEqual(strips[$0].utf8) }),
+                      strips.dropFirst(headers.count).allSatisfy({ !headers.contains($0) }) else { return nil }
+                return Dictionary(uniqueKeysWithValues: headers.indices.map { ($0, $0) })
+            }
             let rail = Dictionary(grouping: headers.indices, by: { Array(headers[$0].utf8) })
             let mixer = Dictionary(grouping: strips.indices, by: { Array(strips[$0].utf8) })
             var anchors: [Int: Int] = [:]
@@ -3768,7 +3907,7 @@ extension AccessibilityChannel {
         }
 
         func reportPairs(_ population: SessionPopulationObservation.FreshPopulation,
-                         navigating: Bool = false, anchorsOnly: Bool = false) -> [Pair]? {
+                         navigating: Bool = false, anchorsOnly: Bool = false, ordered: Bool = false) -> [Pair]? {
             guard population.stable, let mode = population.mixerPresentation?.mode,
                   let tracks = population.tracks, tracks.count == headers.count,
                   let rows = population.strips, rows.count == strips.count,
@@ -3787,7 +3926,7 @@ extension AccessibilityChannel {
                           && owner.document.utf8.elementsEqual(document.utf8)
                   }),
                   let matches = Self.reportMatches(headers: tracks.map(\.name), strips: rows.map { $0.name ?? "" },
-                      mode: mode, selected: originalIndex, child: selected, navigating: navigating, anchorsOnly: anchorsOnly),
+                      mode: mode, selected: originalIndex, child: selected, navigating: navigating, anchorsOnly: anchorsOnly, ordered: ordered),
                   permitsRead(), case .observed(let end) = selectedChildRead(), CFEqual(end, child)
             else { return nil }
             var pairs: [Pair] = []

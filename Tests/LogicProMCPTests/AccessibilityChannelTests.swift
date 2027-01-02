@@ -1241,7 +1241,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let body = decodeAccessibilityJSON(result.message)
     let markers = surface.markers(runtime: runtime)
 
-    #expect(body["state"] as? String == "A")
+    #expect(body["state"] as? String == "A", "\(result.message)")
     #expect(body["observed_name"] as? String == "Zulu Target")
     #expect(body["target_position"] == nil)
     #expect(body["observed_position"] == nil)
@@ -1808,10 +1808,12 @@ func midiImportKeepsBothAXRegionsBeyondWindowWithoutScrolling(vertical: Bool) as
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     let state = try decoder.decode(TransportState.self, from: Data(result.message.utf8))
-    #expect(state.isCycleEnabled)
+    // Two controls of the bar answer to Cycle and disagree, so its state is not a reading (#2053).
+    #expect(state.observedCycleEnabled == nil)
+    #expect(!result.message.contains("isCycleEnabled"))
     let metronomeEnabled = try #require(state.isMetronomeEnabled)
     #expect(metronomeEnabled)
-    #expect(state.tempo == 127.0)
+    #expect(state.observedTempo == 127.0)
 }
 
 @Test func issue1058MetronomeReadDistinguishesAbsentUnreadableAndObservedValues() async throws {
@@ -5142,8 +5144,12 @@ func testSetTempoWaitsForTheRowBeforeTheFirstDecimal(comesBack: Bool) async {
         )
     )
 
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130.1"])
+    let clock = TestReadbackClock()
+    let result = await ReadbackPoll.$timing.withValue(clock.timing) {
+        await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130.1"])
+    }
 
+    #expect(clock.now > 0)
     let obj = decodeAccessibilityJSON(result.message)
     guard comesBack else {
         #expect(obj["state"] as? String == "B", "\(result.message)")

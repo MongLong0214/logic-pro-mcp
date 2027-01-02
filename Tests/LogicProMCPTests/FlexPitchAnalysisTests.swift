@@ -5,6 +5,31 @@ import Testing
 @testable import LogicProMCP
 
 @Suite struct FlexPitchAnalysisTests {
+    /// Help texts and headers as Logic 13.0 shows them (censuses of 2026-12-12); the audio help is the table's own row.
+    @Test func editorIsRecognisedInEveryLanguage() {
+        let shown: [(header: String, region: String, flex: String)] = [
+            ("Track 1 “Audio 1”", "Region starts at 1 bar  and ends at 2 bars , Audio region. An editable object", "Show/Hide Flex   F"),
+            ("1개의 ‘Audio 1’ 트랙", "리전은 1 마디 에서 시작하여 2 마디 에서 끝납니다., 오디오 리전. 녹음되거나", "Flex 보기/가리기   F"),
+            ("トラック1の“Audio 1”", "リージョンの開始位置は1 bar 、終了位置は2 小節 です, オーディオリージョン. 録音", "Flexを表示/非表示   F"),
+            ("Spur 1 „Audio 1“", "Region beginnt bei 1 Takt  und endet bei 2 Takte , Audioregion. Editierbares Objekt", "Flex ein-/ausblenden   F"),
+            ("Pista 1 “Audio 1”", "El pasaje comienza en 1 compás  y termina en 2 compases , Pasaje de audio. Objeto", "Mostrar/ocultar Flex   F"),
+            ("Piste 1 «\u{A0}Audio 1\u{A0}»", "La région commence à 1 mesure  et se termine à 2 mesures , Région audio . objet", "Afficher/Masquer Flex   F"),
+            ("Traccia 1 “Audio 1”", "Inizio regione: 1 misura ; fine regione: 2 misure ", "Mostra/nascondi Flex   F"),
+            ("Pista 1 “Audio 1”", "A região começa em 1 compasso  e termina em 2 compassos ", "Mostrar/Ocultar Flex   F"),
+            ("轨道 1“Audio 1”", "片段开始于 1 小节 ，结束于 2 小节 , 音频片段. 表示录音", "显示/隐藏 Flex   F"),
+            ("音軌 1「Audio 1」", "區段起始於 1 小節 ，並結束於 2 小節 ", "顯示/隱藏 Flex   F"),
+        ]
+        for text in shown {
+            #expect(FlexPitchLive.trackName(text.header) == "Audio 1", "\(text.header)")
+            #expect(FlexPitchLive.showsRegion(text.region, start: 1, finish: 2), "\(text.region)")
+            #expect(!FlexPitchLive.showsRegion(text.region, start: 1, finish: 3))
+            #expect(AXLocalePolicy.flexToggle.hasPrefixAny(text.flex), "\(text.flex)")
+        }
+        #expect(!FlexPitchLive.showsRegion("Region starts at 1 bar  and ends at 2 bars , MIDI region. Contains", start: 1, finish: 2))
+        #expect(AXLocalePolicy.flexPitchMode.matches("Flex Pitch") && AXLocalePolicy.flexPitchMode.matches("Flex 音高"))
+        #expect(!AXLocalePolicy.flexPitchMode.matches("Flex Time – Slicing"))
+    }
+
     @Test func flexHeaderExcludesClosingOutput() {
         let rows = [88, 104, 92, 96, 80]
         #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 4, headerCount: 4) == 3)
@@ -459,5 +484,244 @@ extension FlexPitchAnalysisTests {
         let notes = try Fixture.flex(OfflineProjectEditor.load(dst))
         #expect(notes.count == 4)
         #expect(notes.last?.shift == 2)
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    private func signal(_ span: Range<Int>, gain: Double = 0,
+                        pitch: (Double) -> Double = { _ in 69 }) -> FlexNoteSound.Audio {
+        var samples = [Float](repeating: 0, count: max(24000, span.upperBound + 2400))
+        var phase = 0.0
+        for i in span {
+            let t = Double(i - span.lowerBound) / 48000
+            phase += 2 * .pi * 440 * pow(2, (pitch(t) - 69) / 12) / 48000
+            samples[i] = Float(0.3 * pow(10, gain / 20) * sin(phase))
+        }
+        return .init(left: samples, right: samples, region: 0)
+    }
+
+    @Test func noteLevelAndUnrelatedStereoSamples() throws {
+        let span = 2400..<12000
+        let a = signal(span), b = signal(span, gain: -6)
+        let plan = FlexNoteSound(before: span, after: span, change: .gain(-6))
+        let result = try #require(try plan.compare(a, b))
+        let db = try #require(result["delta_db"] as? Double)
+        #expect(abs(db + 6) < 0.01)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, signal(span, gain: -5.4)) }
+        var right = b.right
+        right[16000] = 0.1
+        let other = FlexNoteSound.Audio(left: b.left, right: right, region: 0)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, other) }
+    }
+
+    @Test func quantizedSilenceStillRequiresIdenticalOutsidePCM() throws {
+        let span = 2400..<12000
+        func audio(_ db: Double, first: Float) -> FlexNoteSound.Audio {
+            var samples = signal(span, gain: db).left.map { $0 == 0 ? Float(1.0 / 8388608) : $0 }
+            samples[0] = first
+            return .init(left: samples, right: samples, region: 0)
+        }
+        let plan = FlexNoteSound(before: span, after: span, change: .gain(-6))
+        let a = audio(0, first: 0)
+        #expect(try plan.compare(a, audio(-6, first: 0)) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, audio(-6, first: 1.0 / 8388608)) }
+    }
+
+    @Test func soundExtendsFortyMillisecondsPastSavedMarkers() throws {
+        let span = 4800..<16800
+        func extended(_ range: Range<Int>, gain: Double = 0) -> FlexNoteSound.Audio {
+            signal((range.lowerBound - 1920)..<(range.upperBound + 1920), gain: gain)
+        }
+        let original = extended(span), quieter = extended(span, gain: -6)
+        let gain = FlexNoteSound(before: span, after: span, change: .gain(-6))
+        let result = try #require(try gain.compare(original, quieter))
+        #expect(result["before_frames"] as? [Int] == [2880, 18720])
+        for edited in [6600..<18600, 6600..<16800, 4800..<15000] {
+            let timing = FlexNoteSound(before: span, after: edited, change: .timing)
+            #expect(try timing.compare(original, extended(edited)) != nil)
+        }
+
+        var right = quieter.right
+        right[18720] = 1.0 / 8388608
+        let spill = FlexNoteSound.Audio(left: quieter.left, right: right, region: 0)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try gain.compare(original, spill) }
+        let shared = FlexNoteSound(before: span, after: span, change: .gain(-6),
+                                   othersBefore: [17000..<18000])
+        #expect(try shared.compare(original, quieter) == nil)
+        let unbounded = signal(0..<18720)
+        #expect(try gain.compare(unbounded, quieter) == nil)
+    }
+
+    @Test func monoFringeHasBothTimeAndAmplitudeLimits() throws {
+        let span = 2400..<12000
+        let plan = FlexNoteSound(before: span, after: span, change: .gain(-6))
+        let a = signal(span)
+        func changed(_ index: Int, _ steps: Float) -> FlexNoteSound.Audio {
+            var samples = signal(span, gain: -6).left
+            samples[index] = steps / 8388608
+            return .init(left: samples, right: samples, region: 0)
+        }
+        #expect(try plan.compare(a, changed(12300, 1)) != nil)
+        for b in [changed(2399, 1), changed(12480, 1), changed(12300, 2)] {
+            #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, b) }
+        }
+    }
+
+    @Test func neighbourPhaseMayChangeButAttackLevelPitchAndSilenceAreChecked() throws {
+        let span = 1200..<9600, other = 12000..<21600
+        let plan = FlexNoteSound(before: span, after: span, change: .gain(-6),
+                                 othersBefore: [other], othersAfter: [other])
+        func pair(_ db: Double, delay: Int = 0, gain: Double = 0, pitch: Double = 69,
+                  tail: Float = 0) -> FlexNoteSound.Audio {
+            let range = (other.lowerBound + delay)..<other.upperBound
+            var samples = signal(span, gain: db).left
+            samples.replaceSubrange(range, with: signal(range, gain: gain) { _ in pitch }.left[range])
+            samples[23999] = tail
+            return .init(left: samples, right: samples, region: 0)
+        }
+        let a = pair(0)
+        #expect(try plan.compare(a, pair(-6, delay: 54)) != nil)
+        for (b, reason) in [(pair(-6, delay: 1920), "1920"), (pair(-6, gain: 0.6), "dB"),
+                            (pair(-6, pitch: 69.2), "semitones")] {
+            do {
+                _ = try plan.compare(a, b)
+                Issue.record("Missing neighbour mismatch for \(reason)")
+            } catch let LogicProjectData.Failure.outOfRange(message) {
+                #expect(message.contains("note 2") && message.contains(reason))
+            }
+        }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, pair(-6, tail: 85.0 / 8388608)) }
+    }
+
+    @Test func timingRejectsDuplicateAndOccupiedDestination() throws {
+        let a = 2400..<12000, b = 50400..<60000
+        let moved = signal(b)
+        var old = moved.left
+        old.replaceSubrange(b, with: repeatElement(Float.zero, count: b.count))
+        old.replaceSubrange(a, with: signal(a).left[a])
+        let original = FlexNoteSound.Audio(left: old, right: old, region: 0)
+        let mixed = zip(old, moved.left).map(+)
+        let both = FlexNoteSound.Audio(left: mixed, right: mixed, region: 0)
+        let plan = FlexNoteSound(before: a, after: b, change: .timing)
+        #expect(try plan.compare(original, moved) != nil)
+        var gap = moved.right
+        gap[24000] = -Float.zero
+        let changedGap = FlexNoteSound.Audio(left: moved.left, right: gap, region: 0)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(original, changedGap) }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(original, both) }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(both, moved) }
+    }
+
+    @Test func audibleEdgesAndSplit() throws {
+        let a = 2400..<16800, b = 3840..<15600
+        let plain = signal(a), moved = signal(b)
+        let timing = FlexNoteSound(before: a, after: b, change: .timing)
+        let reading = try #require(FlexNoteSound.measure(moved.left, near: b))
+        #expect(abs(reading.edges.lowerBound - b.lowerBound) < 10)
+        #expect(abs(reading.edges.upperBound - b.upperBound) < 10)
+        #expect(try timing.compare(plain, moved) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try timing.compare(plain, plain) }
+        let stepped = signal(a) { $0 < 0.15 ? 69 : 69.5 }
+        let split = FlexNoteSound(before: a, after: a, change: .boundary(split: true, at: 9600))
+        let join = FlexNoteSound(before: a, after: a, change: .boundary(split: false, at: 9600))
+        #expect(try split.compare(plain, stepped) != nil)
+        #expect(try join.compare(stepped, plain) != nil)
+        #expect(try split.compare(plain, plain) == nil)
+    }
+
+    @Test func localPitchTracksVibratoAndDrift() throws {
+        let span = 2400..<16800
+        let plain = signal(span)
+        let vibrato = signal(span) { 69 + 0.35 * sin(2 * .pi * 5 * $0) }
+        let reading = try #require(FlexNoteSound.measure(vibrato.left, near: span))
+        for (i, p) in reading.pitch.enumerated() {
+            let t = 0.035 + Double(i) * 0.005
+            #expect(abs(p - 69 - 0.35 * sin(2 * .pi * 5 * t)) < 0.05)
+        }
+        let flat = FlexNoteSound(before: span, after: span, change: .vibrato(from: 1, to: 0))
+        #expect(try flat.compare(vibrato, plain) != nil)
+        let residual = signal(span) { 69 + 0.20 * sin(2 * .pi * 5 * $0) }
+        do {
+            _ = try flat.compare(vibrato, residual)
+            Issue.record("Residual vibrato exceeds the pitch tolerance")
+        } catch let LogicProjectData.Failure.outOfRange(message) {
+            #expect(message.contains("note 1") && message.contains("semitones"))
+        }
+        // Logic's own curve runs 7.5 ms late (#305): that much is allowed, 25 ms is not.
+        func lagged(_ late: Double) -> FlexNoteSound.Audio {
+            signal(span) { 69 + 0.5 * sin(2 * .pi * 5.5 * $0) - 0.5 * sin(2 * .pi * 5.5 * ($0 - late)) }
+        }
+        let wide = signal(span) { 69 + 0.5 * sin(2 * .pi * 5.5 * $0) }
+        #expect(try flat.compare(wide, lagged(0.0075)) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try flat.compare(wide, lagged(0.025)) }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try flat.compare(wide, wide) }
+        let drift = FlexNoteSound(before: span, after: span, change: .drift(start: true, by: 0.6))
+        let falling = signal(span) { 69 + 0.6 * (1 - $0 / 0.3) }
+        #expect(try drift.compare(plain, falling) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try drift.compare(falling, plain) }
+        let second = signal(span) { _ in 76 }
+        let chord = zip(plain.left, second.left).map { $0 + $1 }
+        #expect(FlexNoteSound.measure(chord, near: span) == nil)
+        #expect(FlexNoteSound.measure(Array(repeating: 0, count: 24000), near: span) == nil)
+    }
+
+    @Test func formantExplainsSavedOnlyResult() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let source = try Base.makeProject(in: dir, bytes: Fixture.flexed().bytes)
+        _ = OfflineProjectEditor.read(path: source.path)
+        let request = try OfflineProjectEditor.parse([
+            "confirmed": true, "source": source.path, "destination": dir.appendingPathComponent("Formant.logicx").path,
+            "edits": [["field":"flex_notes", "region":"#1", "note":2, "change":["formant":50]]]
+        ])
+        let result = await OfflineProjectEditor.run(request, session: Base.FakeLogic().session())
+        #expect(result.json["state"] as? String == "B")
+        let reason = try #require(result.json["flex_render_unread"] as? String)
+        #expect(reason.contains("timbre"))
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func liveGainNeedsTwoMatchingBounces() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        typealias Audio = Issue1906OfflineRegionsTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let data = try Fixture.installing([(Fixture.one, 69), (Fixture.two, 61), (Fixture.three, 64),
+                                           (Fixture.end, 0)], in: LogicProjectData(bytes: Audio.audioProjectBytes()))
+        let source = OfflineProjectEditor.canonical(try Base.makeProject(in: dir, bytes: data.bytes))
+        let media = source.appendingPathComponent("Media/Audio Files")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        try Data(Audio.wav(frames: 88200)).write(to: media.appendingPathComponent("tone.wav"))
+        let r = try data.regionEntry("#1")
+        let generation = try FlexPitchLive.generation(source, data: data, region: r)
+        let saved = data.savedFlexReference(data.savedFlexRegion(r), note: try Fixture.flex(data)[0])
+        let token = FlexPitchLive.token(generation, saved)
+        let request = try OfflineProjectEditor.parse([
+            "confirmed": true, "source": source.path, "destination": dir.appendingPathComponent("Gain.logicx").path,
+            "edits": [["field":"flex_notes", "region":"#1", "note_ref":token, "change":["gain_db":-6]]]
+        ])
+        let logic = Base.FakeLogic()
+        var session = logic.session()
+        func bounce(_ db: Double) -> FlexNoteSound.Audio {
+            var samples = signal(65017..<93600) { _ in 64 }.left
+            let second = 33768..<60000
+            samples.replaceSubrange(second, with: signal(second) { _ in 61 }.left[second])
+            let first = 2508..<28800
+            samples.replaceSubrange(first, with: signal(first, gain: db).left[first])
+            return .init(left: samples, right: samples, region: 0)
+        }
+        let before = bounce(0), after = bounce(-6)
+        session.flexBounce = { _, start, count in
+            guard start == 0, count == 0 else { return nil }
+            return .init(hz: nil, audio: logic.log.contains("save") ? after : before)
+        }
+        let result = await OfflineProjectEditor.run(request, session: session)
+        #expect(result.json["state"] as? String == "A", "\(result.json)")
+        let receipt = try #require(result.json["flex_render"] as? [String: Any])
+        let db = try #require(receipt["delta_db"] as? Double)
+        #expect(abs(db + 6) < 0.01)
+        #expect(logic.log == ["open", "close", "open", "save", "close", "open", "save", "close", "open", "close"])
     }
 }

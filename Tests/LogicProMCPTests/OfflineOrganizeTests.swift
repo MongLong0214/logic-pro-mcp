@@ -139,6 +139,29 @@ struct OfflineOrganizeTests {
         }
     }
 
+    @Test func explicitNameClassifiesWithoutAutomaticCleaning() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Audio 14", "Kick_1.wav"]))
+        let options = OfflineOrganize.Options(overrides: [
+            .init(channel: "Audio 1", group: nil, name: "Lead Vox", color: nil)
+        ], steps: [.color])
+        let rows = try OfflineOrganize.plan(data, options: options).result
+        #expect(rows.map(\.name) == ["Lead Vox", "Kick_1.wav"])
+        #expect(rows.first?.color == 73)
+    }
+
+    @Test func finalNamesPermitSwapsAndExistingTwins() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Kick", "Bass", "Pad", "Pad", "Vox.wav"]))
+        var options = OfflineOrganize.Options(overrides: [
+            .init(channel: "Audio 1", group: nil, name: "Bass", color: nil),
+            .init(channel: "Audio 2", group: nil, name: "Kick", color: nil)
+        ], steps: [.name])
+        #expect(try OfflineOrganize.plan(data, options: options).result.map(\.name) == ["Bass", "Kick", "Pad", "Pad", "Vox"])
+        options.overrides[0] = .init(channel: "Audio 1", group: nil, name: "Vox", color: nil)
+        #expect(throws: SessionOrganizePlanner.DuplicateNames.self) {
+            try OfflineOrganize.plan(data, options: options)
+        }
+    }
+
     @Test func explicitOtherStillCleansName() throws {
         let data = try LogicProjectData(bytes: Self.projectBytes(["Kick_01.wav", "Take_02.wav"]))
         let options = OfflineOrganize.Options(overrides: [
@@ -287,6 +310,19 @@ struct OfflineOrganizeTests {
         #expect(!OfflineOrganize.readback(plan, path: path).matches)
     }
 
+    @Test func changesDetailDoesNotChangeApproval() async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Take", "Kick.wav", "Bass"]))
+        let args: [String: Value] = ["path": .string(source.path), "steps": .array([.string("name")])]
+        let full = try await Self.call("organize_plan", args)
+        let short = try await Self.call("organize_plan", args.merging(["detail": .string("changes")]) { _, new in new })
+        #expect(short["digest"] as? String == full["digest"] as? String)
+        #expect((short["tracks"] as? [[String: Any]])?.count == 1)
+        #expect((short["summary"] as? [String: Int])?["changed"] == 1)
+        #expect(short["expires_in_seconds"] == nil)
+    }
+
     @Test func projectSwitchAndRetry() async throws {
         let (dir, scratch) = try Base.tempDir()
         defer { scratch.remove() }
@@ -348,6 +384,12 @@ struct OfflineOrganizeTests {
         #expect(OfflineOrganize.component(.au(type: "aufx", subtype: "InWr", manufacturer: "Fake")) == nil)
         #expect(OfflineOrganize.instrumentName(.coded("InWr", 5)) == "Studio Bass")
         #expect(OfflineOrganize.instrumentName(.coded("InWr", nil)) == nil)
+        #expect(OfflineOrganize.component(.nativeType(213)) == .object(["manufacturer": .string("EMAG"), "code": .string("213")]))
+        for (type, group) in [(213, "keys"), (216, "keys"), (223, "keys"), (238, "drums"), (281, "drums")] {
+            let name = OfflineOrganize.instrumentName(.nativeType(type))
+            #expect(name.flatMap { OfflineOrganize.instrumentGroup[$0]?.rawValue } == group)
+            #expect(OfflineOrganize.instrumentName(.nativeType(type + 1)) == nil)
+        }
         #expect(OfflineOrganize.instrumentName(.au(type: "aumu", subtype: "InWr", manufacturer: "Fake")) == nil)
     }
 
@@ -464,6 +506,57 @@ struct OfflineOrganizeTests {
         }
     }
 
+    @Test func groupPreferences() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Vox", "Kick", "Take"]))
+        let options = try OfflineOrganize.parseOptions(["group_order": .array([.string("drums")]),
+            "group_colors": .object(["vocals": .int(11), "drums": .string("yellow"), "other": .int(96)]),
+            "overrides": .array([.object(["channel": .string("Audio 2"), "color": .int(245)])])])
+        let plan = try OfflineOrganize.plan(data, options: options)
+        #expect(plan.result.map(\.color) == [245, 11, 96])
+        #expect(options.palette["drums"] == 77)
+        let invalid: [[String: Value]] = [
+            ["group_order": .array([.string("other")])], ["group_order": .array([.string("bad")])],
+            ["group_order": .array([.string("bass"), .string("bass")])],
+            ["group_order": .array([]), "steps": .array([.string("color")])],
+            ["group_colors": .object([:]), "steps": .array([.string("name")])],
+            ["group_colors": .object(["bad": .int(2)])],
+        ] + [Value.int(0), .int(97), .double(1.5)].map { ["group_colors": .object(["bass": $0])] }
+        for params in invalid {
+            #expect(throws: LogicProjectData.Failure.self) { try OfflineOrganize.parseOptions(params) }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func oldStacksKeepRawNamesAndColors(summing: Bool) throws {
+        var data = try LogicProjectData(bytes: Self.projectBytes(["Kick_01.wav", "Snare_02.wav", "Audio 3"], aux: true))
+        try data.createTrackStack(name: "Drums", members: ["Audio 1", "Audio 2"], summing: summing)
+        let before = try OfflineOrganize.rows(data)
+        let plan = try OfflineOrganize.plan(data, options: .init())
+        #expect(plan.steps.isEmpty)
+        #expect(plan.result == before)
+        let color = try OfflineOrganize.plan(data, options: .init(overrides: [
+            .init(channel: "Audio 1", group: nil, name: nil, color: 45)]))
+        #expect(color.steps.map(\.kind) == [.color])
+        #expect(color.result.map(\.name) == before.map(\.name))
+        #expect(color.result.map(\.depth) == before.map(\.depth))
+    }
+
+    @Test func excludedAndOldMembers() throws {
+        let data = try LogicProjectData(bytes: Create.addProjectBytes())
+        let kept = try OfflineOrganize.plan(data, options: .init(exclude: ["Audio 1"]))
+        #expect(kept.steps.isEmpty)
+        let changed = try OfflineOrganize.plan(data, options: .init(overrides: [
+            .init(channel: "Audio 2", group: .drums, name: "Kick", color: nil)], exclude: ["Audio 1"]))
+        #expect(changed.steps.map(\.kind) == [.name])
+        #expect(throws: LogicProjectData.Failure.self) { try OfflineOrganize.plan(data, options: .init(exclude: ["missing"])) }
+        for list in [["Audio 1"], ["Audio 2", "Audio 2"]] {
+            #expect(throws: LogicProjectData.Failure.self) {
+                try OfflineOrganize.parseOptions(["exclude": .array(list.map(Value.string)),
+                    "overrides": .array([.object(["channel": .string("Audio 1"), "color": .int(11)])])])
+            }
+        }
+    }
+
     @Test("an exact order works at the top level and inside a stack; an existing stack is kept whole")
     func exactOrder() throws {
         let data = try LogicProjectData(bytes: Create.addProjectBytes())     // Audio 1, Drums (Sub 1) { Inst 1, Audio 2 }
@@ -494,15 +587,18 @@ struct OfflineOrganizeTests {
 
     @Test("overrides decide name, group and color; a cleaned name that is taken already is not written")
     func overrides() throws {
-        let data = try LogicProjectData(bytes: Self.projectBytes(["Take", "Vox.wav", "Vox", "Bass"]))
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Take", "Vox.wav", "Vox 2", "Bass"]))
         let options = try OfflineOrganize.parseOptions(["overrides": .array([
             .object(["channel": .string("Audio 1"), "group": .string("bass"), "name": .string("Sub"), "color": .string("pink")]),
         ])])
         let plan = try OfflineOrganize.plan(data, options: options)
         let first = try #require(plan.result.first { $0.channel == "Audio 1" })
         #expect(first.name == "Sub" && first.color == 24 && first.depth == 1)
-        #expect(plan.steps.filter { $0.reason != nil }.map(\.channels) == [["Audio 2"]])
-        #expect(plan.result.first { $0.channel == "Audio 2" }?.name == "Vox.wav")
+        #expect(plan.result.first { $0.channel == "Audio 2" }?.name == "Vox")
+        let duplicate = try LogicProjectData(bytes: Self.projectBytes(["Take", "Vox.wav", "Vox", "Bass"]))
+        #expect(throws: SessionOrganizePlanner.DuplicateNames.self) {
+            try OfflineOrganize.plan(duplicate, options: options)
+        }
         #expect(throws: LogicProjectData.Failure.self) {
             try OfflineOrganize.plan(data, options: .init(overrides: [.init(channel: "Audio 9", group: .bass, name: nil, color: nil)]))
         }
@@ -592,7 +688,7 @@ struct OfflineOrganizeTests {
     }
 
     @Test("the Library patch of a strip decides over a name that says nothing or lies, in English and Korean", arguments: [
-        ["Audio 1", "Vocal", "Bass", "Guitar", "Untitled"], ["오디오 1", "보컬", "베이스", "기타", "무제"],
+        ["Audio 1", "Vocal", "Bass", "Guitar", "Untitled"], ["오디오 1", "보컬", "베이스", "일렉기타", "무제"],
     ])
     func patchOverName(names: [String]) throws {
         let bytes = Self.projectBytes(names, patches: [
@@ -638,7 +734,7 @@ struct OfflineOrganizeTests {
         #expect(OfflineOrganize.decide(drums)?.signal == "session_player_region" && drums.map(\.group) == [.drums, .vocals])
         let both = OfflineOrganize.evidence(name: "Inst 3", type: .softwareInstrument, patch: .init(name: "Felt", folder: "Acoustic Piano"),
                                             players: ["Type_ElectricBassV2"], instrument: "Drum Kit Designer")
-        #expect(OfflineOrganize.decide(both)?.group == .keys && both.map(\.signal) == ["patch", "session_player_region", "instrument"])
+        #expect(OfflineOrganize.decide(both) == nil && both.map(\.signal) == ["patch", "session_player_region", "instrument"])
     }
 
     @Test("malformed options are refused", arguments: [

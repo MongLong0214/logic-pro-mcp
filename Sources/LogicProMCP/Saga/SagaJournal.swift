@@ -840,7 +840,32 @@ enum SagaWire {
         prior.state = .partiallyApplied
         prior.complete = false
         prior.stateHistory.append(.partiallyApplied)
+        prior.stopReason = "approved_prefix_unverified"
         return storedOutcome(plan: plan, outcome: prior)
+    }
+
+    private static func describeRun(_ body: inout [String: Any], finished: Bool = false, resumable: Bool = false) {
+        if body["final_disposition"] as? String == FinalDisposition.refusedBeforeWrite.rawValue,
+           body["write_attempted"] == nil {
+            body["write_attempted"] = false
+        }
+        body["run"] = resumable ? "in_progress" : (finished ? "finished" : "stopped")
+        body["safe_to_retry"] = resumable
+        body["next_action"] = resumable ? "repeat_same_key" : (finished ? "none" : "inspect_and_plan_again")
+        body["view"] = ["selection": "unread", "mixer_visible": "unread"]
+    }
+
+    static func describeStop(_ body: inout [String: Any], plan: SagaPlan, index: Int, reason: String) {
+        guard body["run"] as? String == "stopped", body["stop_reason"] == nil else { return }
+        body["stop_reason"] = reason
+        guard plan.steps.indices.contains(index) else {
+            body["stopped_step"] = "goal_verification"
+            return
+        }
+        body["stopped_step_index"] = index
+        let operation = plan.steps[index].operationID.rawValue
+        body["stopped_operation"] = operation
+        body["stopped_step"] = plan.canonicalStepIDs.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? operation
     }
 
     static func storedOutcome(
@@ -873,9 +898,6 @@ enum SagaWire {
         }
         if let id = plan.canonicalPlanID { extras["plan_id"] = id }
         if let digest = plan.canonicalDigest { extras["digest"] = digest }
-        if let disposition = finalDisposition(plan: plan, outcome: outcome) {
-            extras["final_disposition"] = disposition.rawValue
-        }
         if CompressorParameterSaga.containsPluginSteps(plan) || SelectedEQParameterSaga.contains(plan) {
             extras["plan_hash"] = SagaJournal.planHash(plan)
             extras["parameters"] = plan.steps.enumerated().map { index, step -> [String: Any] in
@@ -906,15 +928,35 @@ enum SagaWire {
 
         // The worker may unwind before the timer runs. Keep its actual evidence
         // without claiming it was abandoned or that a user requested cancellation.
-        if outcome.state == .running, plan.canonicalStepIDs != nil, !outcome.journal.isEmpty,
+        if !deadlineExpired, outcome.state == .running, plan.canonicalStepIDs != nil, !outcome.journal.isEmpty,
            outcome.journal.count < plan.steps.count, plan.steps.allSatisfy({ [.tracksRename, .tracksSetColorVerified, .tracksStack, .tracksSortVerified].contains($0.operationID) }),
            outcome.journal.allSatisfy({ $0.verificationEvidence?.disposition == .applied }) {
-            extras["safe_to_retry"] = true
+            describeRun(&extras, resumable: true)
             extras["write_attempted"] = true
             extras["verified"] = false
             return .init(body: HonestContract.encodeStateC(error: .operationTimeout,
                 hint: "Repeat the same approved request and key to continue after the verified names.",
                 extras: extras), isError: true)
+        }
+        if let disposition = finalDisposition(plan: plan, outcome: outcome) {
+            extras["final_disposition"] = disposition.rawValue
+            describeRun(&extras, finished: disposition == .completedVerified)
+            // Compensation changes the status of a written step to recovered.
+            // Keep the forward stop separate, including cancellation between steps.
+            let failed = outcome.journal.first { $0.verificationEvidence?.disposition != .applied }
+            let issue = outcome.preflightIssues.first.map(preflightIssue)
+            let index = failed?.stepIndex ?? (issue?["step_index"] as? Int)
+                ?? min(outcome.journal.count, max(0, plan.steps.count - 1))
+            let reason: String
+            if deadlineExpired { reason = "operation_timeout" }
+            else if let stopReason = outcome.stopReason { reason = stopReason }
+            else if let code = issue?["code"] as? String { reason = code }
+            else if outcome.state == .cancelled { reason = "cancelled" }
+            else if let result = failed?.executionResult, result.state != .stateA, !result.detail.isEmpty {
+                reason = result.detail
+            } else if failed?.beforeState == nil { reason = "before_state_unavailable" }
+            else { reason = "verification_failed" }
+            describeStop(&extras, plan: plan, index: index, reason: reason)
         }
         if deadlineExpired && outcome.state != .completed {
             extras["compensation"] = compensationObject(outcome)
@@ -1045,6 +1087,7 @@ enum SagaWire {
         ]) { _, new in new }
         if let finalDisposition {
             extras["final_disposition"] = finalDisposition.rawValue
+            describeRun(&extras)
         }
         let body = HonestContract.encodeStateC(
             error: .operationTimeout,
@@ -1068,6 +1111,7 @@ enum SagaWire {
         var stored = SagaJournal.StoredOutcome(body: body, isError: result.isError ?? false)
         if let finalDisposition, var object = jsonObject(stored.body) as? [String: Any] {
             object["final_disposition"] = finalDisposition.rawValue
+            describeRun(&object, finished: finalDisposition == .completedVerified)
             stored = SagaJournal.StoredOutcome(
                 body: HonestContract.jsonString(object),
                 isError: stored.isError

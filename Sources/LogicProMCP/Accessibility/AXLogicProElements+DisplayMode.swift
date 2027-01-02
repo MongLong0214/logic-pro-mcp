@@ -163,6 +163,9 @@ enum ControlBarDisplayMode {
                 lease, observation: observation, window: window, popup: popup, runtime: runtime,
                 currentOwner: currentOwner, settledReason: "display_mode_already_beats")
         }
+        #if DEBUG
+        LanguageTrace.compared("display mode: pop-up with its menu")
+        #endif
         let originals = observation.items.filter { $0.title == original }
         let beats = observation.items.filter {
             AXLocalePolicy.beatsDisplayModeItem.matches($0.title, mode: .exact)
@@ -361,7 +364,8 @@ enum ControlBarDisplayMode {
             // locator or act through the replacement. A changed window refuses immediately and a
             // popup that does not settle back to the leased control still refuses at the deadline.
             let deadline = Date().addingTimeInterval(modeConfirmationTimeout)
-            repeat {
+            while true {
+                let last = Date() >= deadline
                 guard let current = currentOwner() else { return "display_mode_window_changed" }
                 guard CFEqual(current.0, window), CFEqual(current.0, lease.window) else {
                     return "display_mode_window_changed"
@@ -370,11 +374,10 @@ enum ControlBarDisplayMode {
                    CFEqual(currentPopup, popup), CFEqual(currentPopup, lease.popup) {
                     return nil
                 }
+                if last { return "display_mode_popup_changed" }
                 let remaining = deadline.timeIntervalSinceNow
-                guard remaining > 0 else { break }
-                Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining))
-            } while Date() < deadline
-            return "display_mode_popup_changed"
+                if remaining > 0 { Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining)) }
+            }
         }
         return nil
     }
@@ -429,13 +432,13 @@ enum ControlBarDisplayMode {
     private static func waitForMode(
         of popup: AXUIElement, runtime: AXHelpers.Runtime, until done: (String) -> Bool
     ) -> String? {
-        let deadline = Date().addingTimeInterval(modeConfirmationTimeout)
+        let deadline = ReadbackPoll.timing.now() + modeConfirmationTimeout
         repeat {
             if let reading = title(of: popup, runtime: runtime), done(reading) { return reading }
-            let remaining = deadline.timeIntervalSinceNow
+            let remaining = deadline - ReadbackPoll.timing.now()
             guard remaining > 0 else { break }
-            Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining))
-        } while Date() < deadline
+            ReadbackPoll.timing.pause(seconds: min(modeConfirmationPollInterval, remaining))
+        } while ReadbackPoll.timing.now() < deadline
         return title(of: popup, runtime: runtime)
     }
 
@@ -474,7 +477,7 @@ enum ControlBarDisplayMode {
     /// in the popup's AXChildren (measured 2026-11-16, impl-logic13/B14-menuparent.stdout: popup
     /// 1076,56 16x48, menu 1077,98 234x355, AXChildren empty while CG layer 101 was on screen).
     /// An empty child list is therefore not absence. Hit-test just below the popup and accept only
-    /// an AXMenu whose parent is this exact popup. A closed menu's element keeps answering role
+    /// an AXMenu whose parent is this exact popup or the group that holds it. A closed menu's element keeps answering role
     /// AXMenu, so presence is decided by the hit-test, never by re-reading a held element.
     /// nil means unknown, which callers never treat as closed: the hit-test could not read or
     /// answered no element, or a role or parent read on the chain above the hit failed (review 1582
@@ -487,7 +490,11 @@ enum ControlBarDisplayMode {
               let size: CGSize = AXHelpers.getSize(popup, runtime: runtime) else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(popup, &pid) == .success else { return nil }
-        let point = CGPoint(x: position.x + 20, y: position.y + size.height + 20)
+        // Smart Tempo aligns the checked row over the button. With Automatic
+        // checked, even one pixel below the button is outside that menu.
+        let isTempoMode = ProjectTempoMode.displayed(AXHelpers.getValue(popup, runtime: runtime) as? String) != nil
+        let offset = isTempoMode ? size.height / 2 : size.height + 20
+        let point = CGPoint(x: position.x + 20, y: position.y + offset)
         guard case .success(let hit?) = hitTest(runtime.axApp(pid), point) else { return nil }
         var element = hit
         for _ in 0..<4 {
@@ -503,7 +510,15 @@ enum ControlBarDisplayMode {
             if role == kAXMenuRole as String {
                 // A menu whose owner does not read may be this popup's menu: unknown, not absent.
                 guard case .success(let parent?) = parentRead else { return nil }
-                return CFEqual(parent, popup) ? [element] : []
+                if CFEqual(parent, popup) { return [element] }
+                // Logic 13.0.1 can hang the same menu on the group around the popup (LB-243).
+                switch AXHelpers.getAttributeResult(popup, kAXParentAttribute as String, runtime: runtime)
+                    as Result<AXUIElement?, AXHelpers.AXStatusError> {
+                case .success(let group?): return CFEqual(parent, group) ? [element] : []
+                case .success(nil): return []
+                case .failure(let error) where error.isDefinitiveAbsence: return []
+                case .failure: return nil
+                }
             }
             switch parentRead {
             case .success(let parent?): element = parent
@@ -559,7 +574,7 @@ enum ControlBarDisplayMode {
 
     /// Opens the popup and proves the complete bounded menu before returning any write authority.
     /// An unreadable role/title/enabled/checkmark or subtree cancels the owned menu and refuses.
-    private static func openMenu(in popup: AXUIElement, runtime: AXHelpers.Runtime) -> MenuAcquisition {
+    private static func openMenu(in popup: AXUIElement, runtime: AXHelpers.Runtime, press: Bool = false) -> MenuAcquisition {
         guard let baseline = observedMenus(under: popup, runtime: runtime) else {
             return .unsettled("display_mode_menu_baseline_unreadable")
         }
@@ -570,7 +585,15 @@ enum ControlBarDisplayMode {
         guard runtime.popupWindowsClear(popup) || waitForMenuClosure(under: popup, runtime: runtime) else {
             return .unsettled("display_mode_menu_not_closed")
         }
-        let acknowledged = AXHelpers.performAction(popup, kAXShowMenuAction as String, runtime: runtime)
+        let acknowledged: Bool
+        if press {
+            guard OperationTraceContext.canPrepareMenu else { return .unavailable("menu_interrupted") }
+            // The menu itself proves opening even if AXPress times out (LB-213).
+            _ = AXHelpers.pressOpeningMenu(popup, runtime: runtime)
+            acknowledged = true
+        } else {
+            acknowledged = AXHelpers.performAction(popup, kAXShowMenuAction as String, runtime: runtime)
+        }
         guard let menu = waitForMenu(under: popup, runtime: runtime) else {
             guard let after = observedMenus(under: popup, runtime: runtime) else {
                 return .unsettled("display_mode_menu_state_unverified")
@@ -635,6 +658,42 @@ enum ControlBarDisplayMode {
                 : .unsettled("display_mode_menu_not_closed")
         }
         return .observed(MenuObservation(menu: menu, items: items, selectedTitle: selected[0].title))
+    }
+
+    /// The Smart Tempo popup also exposes one checkmark. Use the same full
+    /// menu census and ownership checks, with its measured AXPress opener.
+    static func chooseTempoMode(
+        in popup: AXUIElement, from initial: ProjectTempoMode, to requested: ProjectTempoMode,
+        runtime: AXHelpers.Runtime, permitted: () -> Bool
+    ) -> Bool {
+        // A popup admitted just before expiry still needs a census and dismissal.
+        // Both the opener and the choice independently check forward admission.
+        return OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+            chooseFromTempoMenu(in: popup, from: initial, to: requested, runtime: runtime, permitted: permitted)
+        }
+    }
+
+    private static func chooseFromTempoMenu(
+        in popup: AXUIElement, from initial: ProjectTempoMode, to requested: ProjectTempoMode,
+        runtime: AXHelpers.Runtime, permitted: () -> Bool
+    ) -> Bool {
+        guard case .observed(let observation) = openMenu(in: popup, runtime: runtime, press: true) else { return false }
+        defer {
+            if !waitForMenuClosure(under: popup, runtime: runtime) {
+                _ = cancel(observation.menu, under: popup, runtime: runtime)
+            }
+        }
+        let modes = observation.items.compactMap { ProjectTempoMode.displayed($0.title) }
+        guard observation.items.count == 3, Set(modes) == Set(ProjectTempoMode.allCases),
+              ProjectTempoMode.displayed(observation.selectedTitle) == initial,
+              let item = observation.items.first(where: { ProjectTempoMode.displayed($0.title) == requested }),
+              item.enabled, permitted(), let current = currentMenu(under: popup, runtime: runtime),
+              CFEqual(current, observation.menu), !Task.isCancelled, OperationTraceContext.admitMenuChoice() else { return false }
+        var attempted = false
+        _ = AXHelpers.performActionResult(item.element, kAXPressAction as String, runtime: runtime) {
+            attempted = true
+        }
+        return attempted
     }
 
     private static func actionAvailable(_ action: String, on element: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {

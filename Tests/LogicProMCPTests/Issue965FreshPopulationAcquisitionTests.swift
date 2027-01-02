@@ -94,8 +94,24 @@ struct Issue965FreshPopulationAcquisitionTests {
         var counts: [Int] { lock.withLock { titleReads } }
     }
 
+    /// Elements that Logic replaced: they answer invalidUIElement from then on (LB-251).
+    private final class Dead: @unchecked Sendable {
+        private let lock = NSLock()
+        private var elements: [AXUIElement] = []
+        func add(_ element: AXUIElement) { lock.withLock { elements.append(element) } }
+        func holds(_ element: AXUIElement) -> Bool { lock.withLock { elements.contains { CFEqual($0, element) } } }
+    }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.withLock { count } }
+        func next() { lock.withLock { count += 1 } }
+    }
+
     private struct Fixture {
         let builder = FakeAXRuntimeBuilder()
+        let dead = Dead()
         let reads = Reads()
         let events = Reads()
         let app: AXUIElement
@@ -144,6 +160,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                     attributeValueHandler: { element, attribute in
                         reads.record(attribute)
                         observingAttribute?(element, attribute)
+                        if dead.holds(element) { return .some(nil) }
                         if let read = readingAttribute?(element, attribute) {
                             switch read {
                             case .success(let value): return .some(value)
@@ -152,13 +169,17 @@ struct Issue965FreshPopulationAcquisitionTests {
                         }
                         return nil
                     },
-                    attributeValueResultHandler: readingAttribute,
+                    attributeValueResultHandler: { element, attribute in
+                        dead.holds(element) ? .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                            : readingAttribute?(element, attribute)
+                    },
                     childrenHandler: { element in
                         observingLegacyChildren?(element)
                         return nil
                     },
                     childrenResultHandler: { element in
                         observingChildren?(element)
+                        if dead.holds(element) { return .failure(.init(raw: AXError.invalidUIElement.rawValue)) }
                         return unreadableRail && CFEqual(element, rail)
                             ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
                     },
@@ -311,6 +332,29 @@ struct Issue965FreshPopulationAcquisitionTests {
         #expect(fixture.events.recorded.isEmpty)
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
         #expect(fixture.reads.helpCount == 0)
+    }
+
+    /// #2075, LB-259: the list a high Mixer leaves no room for is read by every listing of an inspection, so they agree.
+    @Test func registeredInspectionReadsTheKeptTrackListBesideAHighMixer() async throws {
+        let fixture = hiddenViewFixture(shown: true), b = fixture.builder
+        let scroll = b.element(965_990)
+        b.setRole(fixture.rail, kAXGroupRole as String)
+        b.setAttribute(fixture.rail, kAXDescriptionAttribute as String, AXLocalePolicy.trackHeadersDescription.canonical)
+        b.setAttribute(fixture.rail, kAXParentAttribute as String, scroll)
+        b.setRole(scroll, kAXScrollAreaRole as String)
+        b.setAttribute(scroll, kAXParentAttribute as String, fixture.window)
+        var size = CGSize(width: 180, height: 0)
+        b.setAttribute(scroll, kAXSizeAttribute as String, AXValueCreate(.cgSize, &size)!)
+        b.setChildren(scroll, [fixture.rail])
+        let logic = b.makeAXRuntime()
+        b.setChildren(fixture.window, logic.children(fixture.window).filter { !CFEqual($0, fixture.rail) })
+        let result = try await UndrawnTrackList.$held.withValue(.init(initialState: .init(window: fixture.window, rail: fixture.rail))) {
+            try await inspect(fixture: fixture, domains: ["tracks"])
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["error"] == nil)
+        let rows = (body["tracks"] as? [String: Any])?["rows"] as? [[String: Any]]
+        #expect(rows?.count == 1)
     }
 
     @Test(arguments: [false, true])
@@ -4322,6 +4366,34 @@ struct Issue965FreshPopulationAcquisitionTests {
         #expect(!failed)
     }
 
+    /// #2069: one click on a track's name leaves the focus in its name field, and every later read was refused.
+    @Test("a name field in which nothing was typed stops only a read that navigates",
+          arguments: [[true, false], [true, true], [false, false]])
+    func unchangedNameFieldDoesNotStopTheRead(_ now: [Bool]) async throws {
+        let (unchanged, navigation) = (now[0], now[1])
+        let fixture = Fixture()
+        let result = try await inspect(fixture: fixture, domains: ["tracks"], navigation: navigation,
+            keyboardFocus: { .textEditing(role: kAXTextFieldRole as String, byInsertionPoint: false) },
+            unchangedNameField: { unchanged })
+        let refused = result.isError ?? false
+        #expect(refused == !(unchanged && !navigation), "\(sharedToolText(result))")
+        #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
+    /// #2069: a project opened with the Browser shown has the focus in the Browser's empty search field.
+    @Test("an empty search field stops only a read that navigates",
+          arguments: [[true, false], [true, true], [false, false]])
+    func emptySearchFieldDoesNotStopTheRead(_ now: [Bool]) async throws {
+        let (empty, navigation) = (now[0], now[1])
+        let fixture = Fixture()
+        let result = try await inspect(fixture: fixture, domains: ["tracks"], navigation: navigation,
+            keyboardFocus: { .textEditing(role: kAXTextFieldRole as String, byInsertionPoint: false) },
+            emptySearchField: { empty })
+        let refused = result.isError ?? false
+        if empty && !navigation { #expect(!refused, "\(sharedToolText(result))") } else { #expect(refused) }
+        #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
     @Test("a held immutable numeric track-name label permits only the navigation-disabled track read")
     func registeredPassiveHeaderLabelAllowsOnlyTrackRead() async throws {
         let (fixture, label) = passiveHeaderFocusFixture()
@@ -5528,7 +5600,13 @@ struct Issue965FreshPopulationAcquisitionTests {
             )
         }
 
-        if mode == "solo_blink" {
+        if mode == "no_solo_blink" {
+            // d3ef6dd93: both frames of a blinking mute mean off, with and without a Solo.
+            #expect(population.stable)
+            #expect(muteReads.count == 2)
+            let muted = try #require(population.tracks?.first?.isMuted as Bool?)
+            #expect(!muted)
+        } else if mode == "solo_blink" {
             #expect(population.stable)
             #expect(muteReads.count == 2, "the first exact physical bookend should stabilize")
             let track = try #require(population.tracks?.first)
@@ -5537,7 +5615,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             #expect(soloed)
         } else {
             #expect(!population.stable,
-                "without corroborated Solo, or when true Mute changes, the strict bookend must still refuse")
+                "when a true Mute changes, the strict bookend must still refuse")
             #expect(muteReads.count == 6, "all three strict retries must observe the disagreement")
         }
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
@@ -5639,6 +5717,8 @@ struct Issue965FreshPopulationAcquisitionTests {
         targetReferences: Bool = false,
         stopBeforeRead: Bool? = nil,
         keyboardFocus: @escaping @Sendable () -> AccessibilityChannel.LogicKeyboardFocus = { .notTextEditing },
+        unchangedNameField: @escaping @Sendable () -> Bool = { false },
+        emptySearchField: @escaping @Sendable () -> Bool = { false },
         fileReader: LogicProjectFileReader.Runtime = .unavailable,
         frameReads: Reads? = nil, frameFault: String? = nil,
         observationAction: (@Sendable (AXUIElement, String) -> Bool?)? = nil,
@@ -5654,8 +5734,9 @@ struct Issue965FreshPopulationAcquisitionTests {
                                                          observationAction: observationAction, focusSetter: focusSetter,
                                                          frameReads: frameReads, frameFault: frameFault,
                                                          readingAttribute: readingAttribute, observeHost: observeHost), cache: cache,
-                                 runtime: .init(hasVisibleWindow: { hasVisibleWindow }, projectFileReader: fileReader,
-                                                keyboardFocus: keyboardFocus))
+                                 runtime: StatePoller.Runtime(hasVisibleWindow: { hasVisibleWindow }, projectFileReader: fileReader,
+                                                keyboardFocus: keyboardFocus).withUnchangedNameField(unchangedNameField)
+                                                    .withEmptySearchField(emptySearchField))
         if let awaitStop = stopBeforeRead {
             if awaitStop { await poller.stop() }
             else { await poller.stopImmediately() }
@@ -5896,6 +5977,91 @@ struct Issue965FreshPopulationAcquisitionTests {
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
     }
 
+    /// #2075: with the Mixer in the window, the search for the track rail goes on through it, and Logic replaces the rail
+    /// meanwhile (LB-251). "always" replaces it at every walk through the Mixer, "once" at the first one, "renamed" gives the
+    /// new row another name each time, "never_readable" leaves a rail that answers nothing.
+    @Test(arguments: ["once", "always", "renamed", "never_readable"])
+    func railReplacedByTheWalkThroughTheMixerIsReadAgain(_ way: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(false) {
+            let fixture = Fixture(), b = fixture.builder, generation = Counter()
+            let mixer = b.element(965_990)
+            b.setRole(mixer, kAXGroupRole as String)
+            b.setChildren(mixer, [])
+            @Sendable func draw(_ number: Int) {
+                let rail = number == 0 ? fixture.rail : b.element(966_000 + number)
+                let row = number == 0 ? fixture.header : b.element(967_000 + number)
+                b.setRole(rail, kAXGroupRole as String)
+                b.setAttribute(rail, kAXDescriptionAttribute as String, AXLocalePolicy.trackHeadersDescription.canonical)
+                b.setRole(row, kAXLayoutItemRole as String)
+                b.setAttribute(row, kAXTitleAttribute as String, way == "renamed" ? " Track \(number) " : " Fresh track ")
+                b.setAttribute(row, kAXSelectedAttribute as String, false)
+                b.setChildren(row, [])
+                b.setChildren(rail, [row])
+                b.setChildren(fixture.window, [rail, mixer])
+                if way == "never_readable" { fixture.dead.add(row) }
+            }
+            draw(0)
+            let result = try await inspect(fixture: fixture, domains: ["tracks"], readingAttribute: { element, attribute in
+                guard CFEqual(element, mixer), attribute == kAXRoleAttribute as String else { return nil }
+                if way == "once", generation.value > 0 { return nil }
+                let old = generation.value
+                fixture.dead.add(old == 0 ? fixture.rail : b.element(966_000 + old))
+                fixture.dead.add(old == 0 ? fixture.header : b.element(967_000 + old))
+                generation.next()
+                draw(old + 1)
+                return nil
+            })
+            let body = try #require(sharedJSONObject(sharedToolText(result)))
+            let tracks = try #require(body["tracks"] as? [String: Any])
+            let rows = try #require(tracks["rows"] as? [[String: Any]])
+            #expect(generation.value > 0)
+            switch way {
+            case "never_readable":
+                #expect(tracks["coverage"] as? String == "unavailable")
+                #expect(rows.isEmpty)
+                let failure = try #require(tracks["read_failure"] as? [String: Any])
+                #expect(failure["element"] as? String == "track_row")
+                #expect(failure["ax_status"] as? String == "-25202")
+                let failed = try #require(failure["failed_reads"] as? Int)
+                #expect(failed >= 3)
+            case "renamed":
+                #expect(tracks["coverage"] as? String == "unstable", "rows whose values changed are no population")
+            default:
+                #expect(rows.map { $0["name"] as? String } == [" Fresh track "])
+                #expect(tracks["coverage"] as? String == "partial")
+                #expect(tracks["read_failure"] == nil)
+            }
+            #expect(b.setCalls.isEmpty)
+            #expect(b.actionCalls.isEmpty)
+        }
+    }
+
+    /// #2075: the rows go between two readings of the rail's children, with no Mixer in the window.
+    @Test func rowsReplacedBetweenTwoReadingsOfTheRailAreOnePopulation() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(false) {
+            let fixture = Fixture(), b = fixture.builder, titles = Counter()
+            let next = b.element(967_500)
+            b.setRole(next, kAXLayoutItemRole as String)
+            b.setAttribute(next, kAXTitleAttribute as String, " Fresh track ")
+            b.setAttribute(next, kAXSelectedAttribute as String, false)
+            b.setChildren(next, [])
+            let result = try await inspect(fixture: fixture, domains: ["tracks"], readingAttribute: { element, attribute in
+                guard CFEqual(element, fixture.header), attribute == kAXTitleAttribute as String else { return nil }
+                titles.next()
+                return nil
+            }, observeHost: { _ in
+                // The host is read after the rows of the first reading and before those of the second.
+                if titles.value > 0 { fixture.dead.add(fixture.header); b.setChildren(fixture.rail, [next]) }
+                return nil
+            })
+            let body = try #require(sharedJSONObject(sharedToolText(result)))
+            let tracks = try #require(body["tracks"] as? [String: Any])
+            #expect(fixture.dead.holds(fixture.header))
+            #expect((tracks["rows"] as? [[String: Any]])?.map { $0["name"] as? String } == [" Fresh track "])
+            #expect(tracks["coverage"] as? String == "partial")
+        }
+    }
+
     @Test func failedRequestedReadsDoNotBorrowOlderRows() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(false) {
             let fixture = Fixture()
@@ -6009,7 +6175,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                     : toolTextResult("{\"replacement_published\":true}")
             }
         }
-        await suspended.waitForEntry()
+        try await waitForEntry(of: caller) { await suspended.waitForEntry() }
         caller.cancel()
         await suspended.release()
         let result = await caller.value
@@ -6034,7 +6200,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 ])))
             }
         }
-        await suspended.waitForEntry()
+        try await waitForEntry(of: caller) { await suspended.waitForEntry() }
         caller.cancel()
         await suspended.release()
         let result = await caller.value
@@ -6351,7 +6517,11 @@ struct Issue965FreshPopulationAcquisitionTests {
                     case "deadline": cause = SessionPopulationObservation.AcquisitionError.deadline
                     case "ownershipLost": cause = SessionPopulationObservation.AcquisitionError.ownershipLost
                     case "pollerStopped": cause = SessionPopulationObservation.AcquisitionError.pollerStopped
-                    case "textEditing": cause = SessionPopulationObservation.AcquisitionError.textEditing
+                    case "textEditing":
+                        if wrapped {
+                            SessionPopulationObservation.EditingFocus.current?.record(role: "AXTextField", parent: "AXRow")
+                        }
+                        cause = SessionPopulationObservation.AcquisitionError.textEditing
                     default: cause = NSError(domain: "AcquisitionTest", code: 1)
                     }
                     if wrapped {
@@ -6373,7 +6543,10 @@ struct Issue965FreshPopulationAcquisitionTests {
                 #expect(hint.contains("operation ownership or cache/project custody"))
             }
             if causeName == "pollerStopped" { #expect(hint.contains("population producer is stopped")) }
-            if causeName == "textEditing" { #expect(hint.contains("keyboard-focus/observation guard")) }
+            if causeName == "textEditing" {
+                let expected = wrapped ? "text field in a Logic row" : "keyboard-focus/observation guard"
+                #expect(hint.contains(expected))
+            }
             let expectedError = causeName == "cancelled" ? "cancelled"
                 : causeName == "deadline" ? "operation_timeout" : "readback_unavailable"
             #expect(body["error"] as? String == expectedError)

@@ -311,7 +311,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var refuseCancel = false
     var unreadMenuRole = false
     var cancelAttempted = false
-    var delayedUntil: Date?
+    var menuDelay = 0.0
+    private var delayedUntil: Double?
 
     func foldMixerToolbar(showMode: Bool = false, showFilters: Bool = false, menu: Bool = true, otherRows: [String] = []) {
         let more = b.element(1_600_070)
@@ -423,7 +424,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 countProbe(element)
                 if CFEqual(element, b.element(1_600_070)) {
                     if cancelAttempted && refuseCancel && !unreadMenuRole { return [] }
-                    if let delayedUntil, menuPressed, Date() < delayedUntil { return [] }
+                    if let delayedUntil, menuPressed, ReadbackPoll.timing.now() < delayedUntil { return [] }
                 }
                 return nil
             },
@@ -433,7 +434,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
                     if cancelAttempted && refuseCancel && !unreadMenuRole {
                         return .failure(.init(raw: AXError.cannotComplete.rawValue))
                     }
-                    if let delayedUntil, menuPressed, Date() < delayedUntil { return .success([]) }
+                    if let delayedUntil, menuPressed, ReadbackPoll.timing.now() < delayedUntil { return .success([]) }
                 }
                 return nil
             },
@@ -502,6 +503,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
             performActionHandler: { [self] element, action in
                 if CFEqual(element, b.element(1_600_070)), action == kAXPressAction as String {
                     menuPressed = true
+                    if menuDelay > 0 { delayedUntil = ReadbackPoll.timing.now() + menuDelay }
                     b.setChildren(element, [b.element(1_602_000)])
                     return true
                 }
@@ -620,6 +622,17 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.missingFocusReads == 0)
     }
 
+    @Test func stoppedFocusSearchDoesNotRetry() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.missingFocusReads = 2
+        let context = OperationTraceContext(mutationGateAcquired: true,
+            cancellationRequested: { f.missingFocusReads < 2 })
+        let result = await OperationTraceContext.$current.withValue(context) { await f.publicSelect(0) }
+        #expect(!channelResultIsVerified(result))
+        #expect(f.missingFocusReads == 1)
+        #expect(f.events.isEmpty)
+    }
+
     @Test(arguments: [0, 8, 60])
     func unreadableFocusExplainsOnlyACoveredRail(_ height: Int) async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
@@ -734,12 +747,16 @@ struct Issue1600TrackSelectLogic13Tests {
         f.foldMixerToolbar()
         f.unreadMenuRole = fault == "role"
         f.refuseCancel = fault == "unread" || f.unreadMenuRole
-        if fault == "late" { f.delayedUntil = Date().addingTimeInterval(0.95) }
+        let clock = TestReadbackClock()
+        // Past the 800 ms acquisition bound, inside the cleanup wait.
+        if fault == "late" { f.menuDelay = 0.95 }
         let context = OperationTraceContext(
             cancellationRequested: { fault == "deadline" && f.menuPressed },
             admitPhysicalEffect: { fault != "deadline" || !f.menuPressed })
-        let result = OperationTraceContext.$current.withValue(context) {
-            AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+        let result = ReadbackPoll.$timing.withValue(clock.timing) {
+            OperationTraceContext.$current.withValue(context) {
+                AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+            }
         }
         #expect(f.cancelAttempted)
         if !f.refuseCancel { #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty) }
@@ -1979,7 +1996,10 @@ struct TrackSelectRungOrderTests {
         f.wanderRowOnMixerWrite = 2
         f.wanderReadsBeforeReturn = 9
         let before = f.events.count
-        #expect(AXLogicProElements.selectTrackOutcome(at: 1, runtime: logic) == .mixerUnsettled)
+        let result = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            AXLogicProElements.selectTrackOutcome(at: 1, runtime: logic)
+        }
+        #expect(result == .mixerUnsettled)
         #expect(Array(f.events[before...]) == ["mixer_write:1"], "a second write followed a selection that had moved")
     }
 

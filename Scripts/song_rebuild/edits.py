@@ -150,11 +150,15 @@ def expression(score, spec):
         for dt,value in points:
             if hit+dt < stop:steps[hit+dt] = value
     level = 127
-    result = [tuple(e) for e in target.cc if e[1] != 11]
+    result, curve = [tuple(e) for e in target.cc if e[1] != 11], []
     for t in sorted(base.keys() | steps.keys()):
         if t in base:volume = base[t]
         level = steps.get(t,level)
-        result.append((t,11,round(volume*level/127)))
+        value = round(volume*level/127)
+        # LB-164: Logic draws a ramp between two different CC11 values of an imported file. The old value just before the new one keeps a step.
+        if curve and curve[-1][2] != value and curve[-1][0] < t-2:curve.append((t-2,11,curve[-1][2]))
+        curve.append((t,11,value))
+    result += curve
     return tuple(sorted(result))
 
 

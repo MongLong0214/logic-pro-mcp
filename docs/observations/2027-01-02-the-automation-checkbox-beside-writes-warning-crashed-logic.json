@@ -1,0 +1,91 @@
+{
+  "id": "2027-01-02-the-automation-checkbox-beside-writes-warning-crashed-logic",
+  "date": "2027-01-02",
+  "schema": 3,
+  "subject": "What the strip's automation checkbox does through Accessibility, and how it ended Logic",
+  "question": "May a program press the automation checkbox of a Mixer strip?",
+  "verdict": "wall",
+  "issues": [
+    2048,
+    2076
+  ],
+  "surface": "mixer.channel_strips",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0.1",
+    "build": "7801.111.1",
+    "locale": "en-US",
+    "os": "macOS 26.3"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "python3 Scripts/livekit/probe_automation_hidden.py --binary <server> --out <new directory>",
+    "expected": "every point passes; the probe presses the checkbox only in Read, Touch and Latch and never beside a dialog, so the crash itself is not repeated",
+    "cost": "one run of the disposable fixture"
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+AutomationMode.swift",
+    "Scripts/livekit/probe_automation_hidden.py"
+  ],
+  "evidence": [],
+  "canon": [
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value",
+      "value": "Write",
+      "used_for": "The automation mode whose warning was open when Logic ended.",
+      "binding": {
+        "kind": "record",
+        "field": "method"
+      }
+    }
+  ],
+  "method": "A probe chose Write in the automation menu, which opens Logic's own warning, and then pressed the strip's checkbox while that warning was open. Logic's crash report of 03:11:44 was read frame by frame. The other readings are the checkbox's value, the group's text and the menu's marks before and after each press.",
+  "observations": [
+    {
+      "what": "the crash",
+      "exception": "SIGTRAP",
+      "message": "BUG IN CLIENT OF LIBDISPATCH: trying to lock recursively"
+    },
+    {
+      "what": "the faulting thread, outer call",
+      "frames": [
+        "AXPress on the menu item",
+        "JobNewAutomationAllTracks",
+        "CSongGInst::SetAutomationModeGrouped",
+        "CSongGInst::SetAutomationMode",
+        "_dispatch_once_callout",
+        "XPAsyncAlert",
+        "NSAlert runModal"
+      ]
+    },
+    {
+      "what": "the same thread, inner call, inside the alert's event loop",
+      "frames": [
+        "AXPress on the checkbox",
+        "SetAutoEnabled",
+        "CSongGInst::SetAutomationMode",
+        "_dispatch_once_wait"
+      ]
+    },
+    {
+      "what": "checkbox pressed in Read, Touch and Latch with no dialog open",
+      "crashes": 0,
+      "group": "Read, automation disabled",
+      "menu_marks": "none",
+      "after choosing any mode in the menu": "enabled, that mode marked",
+      "other tracks": "unchanged"
+    },
+    {
+      "what": "checkbox pressed with the strip out of the Mixer's view",
+      "value read at once": "on",
+      "value read after the strip was in view again": "off"
+    }
+  ],
+  "conclusion": "Logic shows Write's warning from inside a dispatch_once in SetAutomationMode, once in a session. Any second call into that function while the warning is open waits for the same once on the same thread, and libdispatch ends the process. The checkbox makes such a call. Switching automation on is possible without it: choosing any mode in the menu does it, the mode already shown included.",
+  "limits": [
+    "One crash, explained by its stack and not repeated.",
+    "Whether a mode chosen in another strip's menu beside the open warning ends Logic the same way follows from the stack and was not tried.",
+    "English Logic only; the stack has no text in it."
+  ],
+  "supersedes": null
+}

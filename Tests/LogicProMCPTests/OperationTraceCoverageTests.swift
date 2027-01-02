@@ -44,6 +44,9 @@ private actor OperationTraceCoverageChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         await routedLog?.record(operation)
+        if ["edit.region_tempo", "project.tempo_mode"].contains(operation), params["confirmed"] == "true" {
+            return .success(HonestContract.encodeStateA(extras: ["operation": operation, "write_attempted": true]))
+        }
         return .error(HonestContract.encodeStateC(
             error: .axWriteFailed,
             hint: "Operation trace coverage mock refused \(operation)",
@@ -701,6 +704,8 @@ extension OperationTraceTests {
         }
         // The honest invariant: channel-dispatching ⇒ boundary-carrying, for
         // every op, with no coverage floor to hide behind.
+        #expect(covered.contains("edit.region_tempo"))
+        #expect(covered.contains("project.tempo_mode"))
         let missing = Set(eligible).subtracting(covered).sorted()
         #expect(
             covered.count == eligible.count,
@@ -957,18 +962,20 @@ private func dispatchOperationTraceCoverageSpec(
     case .logicAudio:
         return AudioDispatcher.handle(command: spec.command, params: params)
     case .logicSystem:
-        return await SystemDispatcher.handle(
-            command: spec.command,
-            params: params,
-            router: router,
-            cache: cache,
-            supportBundleExporter: { directory, onFirstWrite in
-                await onFirstWrite()
-                return .init(directory: directory, files: [
-                    .init(name: "manifest.json", sha256: String(repeating: "a", count: 64)),
-                ])
-            }
-        )
+        return await FeatureFlags.withAdr004MutationSagaForTests(false) {
+            await SystemDispatcher.handle(
+                command: spec.command,
+                params: params,
+                router: router,
+                cache: cache,
+                supportBundleExporter: { directory, onFirstWrite in
+                    await onFirstWrite()
+                    return .init(directory: directory, files: [
+                        .init(name: "manifest.json", sha256: String(repeating: "a", count: 64)),
+                    ])
+                }
+            )
+        }
     case .logicPlugins:
         if spec.id == .pluginsSetBypassVerified {
             do {
@@ -1136,6 +1143,10 @@ private func operationTraceCoverageParams(
             // write, so the trace census must clear it.
             OperationRegistry.corroborationParam: .string(operationTraceCoverageTrackName),
         ]
+    case .projectTempoMode:
+        return ["mode": .string("keep"), "confirmed": .bool(true)]
+    case .editRegionTempo:
+        return ["flex": .bool(false), "confirmed": .bool(true)]
     case .editQuantize:
         return ["value": .string("1/16")]
     case .editRenameRegion:

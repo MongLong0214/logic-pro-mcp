@@ -19,6 +19,8 @@ protocol MCUTransportProtocol: Actor {
     ) async throws
     func endpointCensus() async -> VirtualMIDIEndpointCensus
     func stop() async
+    /// Takes the port itself away. `stop()` keeps it for the next start.
+    func unplug() async
 }
 
 extension MCUTransportProtocol {
@@ -50,6 +52,8 @@ extension MCUTransportProtocol {
         _ = onCallbackWorkBudgetDrop
         try await start(onReceive: onReceive, onIngressDrop: onIngressDrop)
     }
+
+    func unplug() async {}
 
     /// Non-CoreMIDI test transports have no endpoint catalog to inspect.
     func endpointCensus() async -> VirtualMIDIEndpointCensus { .none }
@@ -392,6 +396,7 @@ actor MCUChannel: Channel {
 
         // Handshake: send Device Query
         let query = MCUProtocol.encodeDeviceQuery()
+        initialDisplayDeadline = .now.advanced(by: .milliseconds(Self.firstFeedbackTimeoutMs))
         await transport.send(query)
 
         let census = await transport.endpointCensus()
@@ -417,6 +422,14 @@ actor MCUChannel: Channel {
             conn.isConnected = false
         }
         Log.info("MCU Channel stopped", subsystem: "mcu")
+    }
+
+    /// A new port under the same name, as after a new start of the server.
+    func replug(gap: Duration = .milliseconds(300)) async throws {
+        await stop()
+        await transport.unplug()
+        try? await Task.sleep(for: gap)   // Logic hears of both changes, not of none
+        try await start()
     }
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
@@ -468,6 +481,25 @@ actor MCUChannel: Channel {
         default:
             return .notSent("Unknown MCU operation: \(operation)")
         }
+    }
+
+    private var initialDisplayDeadline: ContinuousClock.Instant?
+
+    /// A fader or handshake can precede the first LCD row. Give the
+    /// original query time to populate both the strip and bank readers.
+    /// No second query or strip press. Existing target checks still decide.
+    func awaitInitialDisplay(for operation: String) async -> Bool {
+        guard operation.hasPrefix("track.") || operation == "mixer.bank"
+            || operation == "mixer.set_volume" || operation == "mixer.set_pan"
+            || operation == "plugin.set_param_verified",
+              let end = initialDisplayDeadline else { return false }
+        var waited = false
+        while ContinuousClock.now < end, feedbackIngress != nil, ChannelRouter.mcuUsePermitted {
+            if stripLCD.text(0..<56) != nil, await cache.mcuUpperRowSnapshot().sequence > 0 { break }
+            waited = true
+            try? await Task.sleep(for: .milliseconds(Self.bankWindowPollMilliseconds))
+        }
+        return waited
     }
 
     /// #1692: the first MCU use starts the channel and sends the Device Query in the same call, so
@@ -2121,7 +2153,8 @@ actor MCUChannel: Channel {
             attempted = true
             fields["write_attempted"] = true
             var landed: Double?
-            for _ in 0..<10 {
+            // The strip of a folder made a moment ago answers later than 100 ms (12-31). A value that is there ends the wait.
+            for _ in 0..<40 {
                 await sleep(.milliseconds(10))
                 guard let motor = motors[strip], motor.raw == next, pan || motor.at > mark,
                       let value = await read(since: since), !pan || value != current else { continue }
@@ -2134,6 +2167,9 @@ actor MCUChannel: Channel {
             raw = next
         }
         guard attempted else { return declined() }
+        Log.info("Surface level walk stopped: raw=\(raw) motor=\(String(describing: motors[strip]?.raw)) value=\(current) "
+            + "target=\(target) selected=\(selectedStrips.sorted()) strip=\(strip) flipped=\(String(describing: flipped)) "
+            + "lcd=\(await lcdIdentity(track: track, strip: strip))", subsystem: "mcu")
         return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: fields))
     }
 
@@ -2679,7 +2715,7 @@ actor MCUChannel: Channel {
     ) throws -> (String, MCUProtocol.ButtonFunction) {
         guard let mode = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !mode.isEmpty else {
             throw ValidationFailure(
-                hint: "\(operation) requires 'mode' as one of read, write, touch, latch, trim"
+                hint: "\(operation) requires 'mode' as one of read, write, touch, latch"
             )
         }
         switch mode {
@@ -2691,11 +2727,9 @@ actor MCUChannel: Channel {
             return (mode, .automationTouch)
         case "latch":
             return (mode, .automationLatch)
-        case "trim":
-            return (mode, .automationTrim)
         default:
             throw ValidationFailure(
-                hint: "Unknown automation mode: \(mode). \(operation) requires 'mode' as one of read, write, touch, latch, trim"
+                hint: "Unknown automation mode: \(mode). \(operation) requires 'mode' as one of read, write, touch, latch"
             )
         }
     }
@@ -3026,6 +3060,9 @@ actor MCUChannel: Channel {
     /// one separator — with trailing spaces trimmed. A row that is not 56 characters long is
     /// padded or cut to 56 first so the cell boundaries stay where the surface draws them.
     static func bankWindowStrips(_ row: String) -> [String] {
+        #if DEBUG
+        LanguageTrace.compared("control surface display")
+        #endif
         let chars = Array(row.padding(toLength: 56, withPad: " ", startingAt: 0))
         return stride(from: 0, to: chars.count, by: 7).map { start in
             var cell = String(chars[start..<start + 7])

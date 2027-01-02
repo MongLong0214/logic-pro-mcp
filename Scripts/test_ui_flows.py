@@ -13,6 +13,41 @@ from Scripts.livekit import probe_1921 as probe
 
 
 class UiFlowsTests(unittest.TestCase):
+    def test_patch_deltas_are_exact_and_version_scoped(self):
+        icon = "globalMenuItemCall:Track/Assign Track Icon…:1"
+        keys = [["Localizable.strings", key] for key in ("Assign Track Icon…", "Assign Track Icon…#DMD")]
+        changes = {icon: dict(expected=keys, observed=keys[1:]),
+                   "pluginWindowControlsViewMenuItem": dict(expected={"zh-TW": ["控制"]}, observed={"zh-TW": ["控制項目"]})}
+        self.assertEqual(probe.unexpected_changes(probe.PATCH_HOST, changes), {})
+        self.assertEqual(probe.unexpected_changes(ui_flows.LOGIC, changes), changes)
+        changes[icon]["observed"] = []
+        self.assertIn(icon, probe.unexpected_changes(probe.PATCH_HOST, changes))
+
+    def test_version_command_is_scoped_to_its_parent(self):
+        from unittest.mock import patch
+        labels = dict({name: name for name in probe.LEGACY}, **{"Legacy Algorithms": "Legacy", "Version 5": "V5"})
+        with patch.object(ui_flows, "_strings", return_value=labels):
+            expected = probe.predict(ui_flows.registry()["commands"], "en-US", probe.PATCH_HOST)
+        self.assertEqual(expected[183][1][-1], "Legacy")
+        self.assertEqual(expected[183][2], "V5")
+        probe.check_commands(expected, expected)
+        with self.assertRaises(RuntimeError):
+            probe.check_commands(expected, expected[:183] + [(*expected[183][:2], "V6")] + expected[184:])
+
+    def test_osc_trial_starts_a_connected_surface_under_restriction(self):
+        import os
+        from unittest.mock import Mock, patch
+        it = Mock(server=None)
+        surface = Mock()
+        def check(host):
+            self.assertIs(host, it)
+            self.assertEqual(os.environ["LOGIC_MCP_OSC_SURFACE"], "1")
+            self.assertEqual(os.environ["LOGIC_MCP_DEBUG_ONLY_CHANNEL"], "OSC")
+        surface.start_surface.side_effect = check
+        with patch.dict(sys.modules, probe_299=surface), patch.object(ui_flows, "swift_tables", return_value=({},)):
+            probe.restrict_channel(it, "OSC")
+        surface.start_surface.assert_called_once_with(it)
+
     def test_generated_citation_requires_its_value(self):
         import subprocess
         from tempfile import TemporaryDirectory
@@ -35,7 +70,7 @@ class UiFlowsTests(unittest.TestCase):
 
     def test_multiline_citations_round_trip_and_reject_changed_text(self):
         from Scripts import logic_canon
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.load()
         row = data["controls"]["systemOverloadAlertText"]
         for uri, citation in zip(ui_flows.resource_keys(row), row["keys"]):
             self.assertIn("\n", citation["value"])
@@ -62,17 +97,17 @@ class UiFlowsTests(unittest.TestCase):
                 patch.object(probe, "layout", return_value={}), patch.object(probe, "widths", return_value={}) as resize, \
                 patch.object(probe, "crawl", return_value=([], hits)), patch.object(probe, "reversible") as write:
             it.out = Path(tmp)
-            probe.inspect_fixture(it, old, report, 0, (1, 1), "en-US", host)
+            probe.inspect_fixture(it, old, report, float("inf"), (1, 1), "en-US", host)
             probe.finish(it, results, report)
             self.assertTrue(results["host"])
             resize.assert_called_once()
             self.assertTrue(any(call.args[2:4] == ("cycle", "AXPress") and call.args[1]["logic"] == host
                                 for call in write.call_args_list))
             self.assertEqual(json.loads((it.out / "atlas.json").read_text())["logic"], host)
-            self.assertEqual(json.loads((it.out / "ui-flows.json").read_text())["evidence_host"], host)
+            self.assertEqual(ui_flows.load(it.out / "ui-flows.json")["evidence_host"], host)
 
     def test_offline_resource_replay_refuses_changed_labels_or_build(self):
-        snapshot = json.loads(ui_flows.FILE.read_text())
+        snapshot = ui_flows.load()
         ui_flows.replay_resources(snapshot)
         snapshot["commands"][0]["keys"] = []
         with self.assertRaises(ValueError):
@@ -198,7 +233,7 @@ class UiFlowsTests(unittest.TestCase):
             self.assertEqual(probe.recipe_verified(recipe, {"delta": 1}, before, after), beat == 3)
 
     def test_shared_controls_do_not_hide_missing_action_entries(self):
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.load()
         del data["actions"]["edit.cut"]
         with self.assertRaises(ValueError):
             ui_flows.validate(data)
@@ -302,7 +337,7 @@ class UiFlowsTests(unittest.TestCase):
             self.assertEqual([step["path"] for step in patch["find"]["steps"]],
                              ["AXValue", "AXConfirm", "AXSelected"])
             self.assertEqual(patch["preconditions"]["replaceOnSelectionButton"], True)
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.load()
         native = ui_flows.native(data)
         self.assertEqual(native, ui_flows.NATIVE.read_text())
         for rows in data["locales"].values():
@@ -341,6 +376,25 @@ class UiFlowsTests(unittest.TestCase):
         params = {"bar": 3, "root": "C", "quality": "major"}
         self.assertFalse(probe.target_matches("chords", params, [("C major", 4)]))
         self.assertTrue(probe.target_matches("chords", params, [("C major", 3)]))
+
+    def test_recovered_click_records_the_unchanged_press(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        driver, it = Mock(), Mock()
+        it.get.return_value = 0
+        driver.drive_toggle.side_effect = lambda name, window, resolve, desired, check: driver.click(window, resolve)
+        driver.click.side_effect = lambda *_: setattr(it.get, "return_value", 1 - it.get.return_value)
+        with TemporaryDirectory() as out, patch.dict(sys.modules, objc=Mock()), patch.object(probe, "owned"), \
+                patch.object(probe, "describe"), patch.object(probe.time, "sleep"), \
+                patch.object(probe, "capabilities", return_value=dict(actions=["AXPress"], settable=False)):
+            it.out = Path(out)
+            with self.assertRaisesRegex(RuntimeError, "press swallowed"):
+                probe.toggle_trial(it, driver, {}, "track_mute", "AXPress", Mock(),
+                                   lambda: {"mute": it.get.return_value}, {"mute": 1})
+            evidence = json.loads((it.out / "evidence.jsonl").read_text())
+            self.assertFalse(evidence["verified"])
+            self.assertEqual(evidence["observed"], {"mute": 0})
+            self.assertEqual(evidence["restored"], {"mute": 0})
 
     def test_toggle_order_and_uncertainty(self):
         from unittest.mock import Mock, patch
@@ -456,7 +510,7 @@ class UiFlowsTests(unittest.TestCase):
         self.assertEqual(session.click.call_count, 3)
 
     def test_generated_from_current_consumers_in_both_languages(self):
-        registry = json.loads(ui_flows.FILE.read_text())
+        registry = ui_flows.load()
         self.assertEqual(registry, ui_flows.generate())
         for locale in ("ko-KR", "en-US"):
             flows = ui_flows.flows(locale)
@@ -478,7 +532,7 @@ class UiFlowsTests(unittest.TestCase):
 
     def test_refuse_missing_entry_and_incomplete_click_guards(self):
         for mutation in ("missing", "unsafe", "evidence", "version"):
-            data = json.loads(ui_flows.FILE.read_text())
+            data = ui_flows.load()
             controls = data["locales"]["en-US"]
             if mutation == "missing":
                 del controls["track_focus"]
@@ -572,7 +626,7 @@ class UiFlowsTests(unittest.TestCase):
         self.assertFalse(probe.verified_change({"reply_says": {"success": True}}, 0, 1))
 
     def test_evidence_is_bound_to_control_path_host_and_real_date(self):
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.generate(retain=False)
         sample = dict(logic=ui_flows.LOGIC, locale="ko-KR", date="2026-12-26T01:00:00+00:00",
                       control="track_focus", path="AXPress", verified=True, observed=1, before=0, expected=1)
         ui_flows.apply_evidence(data, [sample])
@@ -584,12 +638,129 @@ class UiFlowsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ui_flows.validate(data)
 
+    def test_view_cases_bind_only_their_own_routes(self):
+        views = ["view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_automation"]
+        rows = dict(probe.trials(ui_flows.flows(), views))
+        self.assertEqual([rows[k]["params"]["view"] for k in views], ["score","step_editor","automation"])
+        self.assertTrue(probe.recipe_verified(rows[views[0]], {}, False, True))
+        self.assertFalse(probe.recipe_verified(rows[views[1]], {}, False, False))
+
+    def test_channel_order_keeps_both_languages_and_server_together(self):
+        data = ui_flows.generate(retain=False)
+        key = "transport.toggle_cycle"
+        first, other = data["server"]["channels"][key]
+        stamp = dict(control=key, logic=ui_flows.LOGIC, date="2026-12-29T01:00:00+00:00",
+                     locale="ko-KR", before=0, expected=1)
+        ui_flows.apply_evidence(data, [dict(stamp, path=first, observed=0, verified=False),
+                                       dict(stamp, path=other, observed=1, verified=True)])
+        self.assertEqual(data["server"]["channels"][key], [other,first])
+        self.assertEqual(data["server"], ui_flows.server_section(data))
+        for rows in data["locales"].values():
+            self.assertEqual(rows[key]["preferred"][0]["path"], other)
+
+    def test_publish_both_runs_with_failures_and_exclusions(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        host = dict(ui_flows.LOGIC, version=ui_flows.DECLARED["version"])
+        data = ui_flows.generate(retain=False)
+        snapshots = []
+        for locale in ui_flows.LOCALES:
+            stamp = dict(logic=host, locale=locale, date="2026-12-29T01:00:00+00:00")
+            required = {k: [p["path"] for p in ui_flows.plans(row)]
+                        for k, row in data["locales"][locale].items()}
+            outcomes = {k: dict.fromkeys(paths, False) for k, paths in required.items()}
+            outcomes["cycle"]["AXValue"] = True
+            reasons = {"cycle/coordinate_click": "not visible in fixture"}
+            with TemporaryDirectory() as out:
+                it = SimpleNamespace(out=Path(out), required=required,
+                                     atlas_snapshot=dict(stamp, outcomes=outcomes, reasons=reasons))
+                with (it.out / "evidence.jsonl").open("w") as log:
+                    for path, seen in (("AXPress", 0), ("AXValue", 1)):
+                        print(json.dumps(dict(stamp, control="cycle", path=path,
+                                              verified=bool(seen), before=0, expected=1, observed=seen)), file=log)
+                probe.finish(it, {"cleanup": True}, lambda *args: None)
+                snapshots.append(json.loads((it.out / "atlas.json").read_text()))
+        ui_flows.publish(data, snapshots)
+        for rows in data["locales"].values():
+            cycle = rows["cycle"]
+            self.assertEqual([(p["path"], p["state"]) for p in cycle["preferred"]],
+                             [("AXValue","measured"), ("AXPress","failed")])
+            self.assertEqual(cycle["fallback"]["reason"], "not visible in fixture")
+            for row in rows.values():
+                for plan in ui_flows.plans(row):
+                    self.assertIsNotNone(plan["evidence"])
+                    if plan["state"] == "unmeasured":
+                        self.assertTrue(plan["reason"].strip())
+        # The file names the host once, and nothing is lost on the way back.
+        with TemporaryDirectory() as out:
+            file = Path(out) / "map.json"
+            file.write_text(ui_flows.compact(ui_flows.packed(data)) + "\n")
+            self.assertEqual(file.read_text().count(ui_flows.census_host(host)["measured_host"]), 1)
+            self.assertNotIn('"build": ', file.read_text())
+            self.assertEqual(ui_flows.load(file), json.loads(json.dumps(data)))
+        # A repair run holds one control only and has the last word on it.
+        repair = dict(snapshots[0], evidence=[dict(a, verified=True, observed=1, attempted=True)
+                      for a in snapshots[0]["evidence"] if (a["control"], a["path"]) == ("cycle", "AXPress")])
+        ui_flows.publish(data, [*snapshots, repair])
+        cycle_again = data["locales"][repair["locale"]]["cycle"]
+        self.assertEqual({p["path"]: p["state"] for p in cycle_again["preferred"]}["AXPress"], "measured")
+        with self.assertRaises(ValueError):
+            ui_flows.publish(data, [snapshots[0], snapshots[0]])
+        snapshots[-1]["evidence"].pop()
+        with self.assertRaises(ValueError):
+            ui_flows.publish(data, snapshots)
+        cycle["fallback"]["reason"] = ""
+        with self.assertRaises(ValueError):
+            ui_flows.validate(data)
+
+    def test_reasons_and_readings_of_logic_13(self):
+        from unittest.mock import Mock
+        for key in ("track.select", "track.set_mute"):
+            self.assertFalse(probe.can_reverse(key, "MCU", {"operation": key}, {}))
+            self.assertIn("does not use MCU", probe.why_not(key, "MCU", {"operation": key}))
+        reasons = {probe.why_not(k, "x", s) for k, s in (
+            ("bounce.773", {}), ("a", {"operation": "no.such"}), ("b", {"operation": "project.save"}),
+            ("c", {"operation": "edit.cut"}), ("d", {"operation": "tracks.solo"}))}
+        self.assertEqual(len(reasons), 5)
+        # A policy may hold a text in other capitals than Logic ships it; the pinned index says which is Logic's.
+        uri = "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Trim#value"
+        shipped = [
+            "Trim",
+        ]
+        self.assertEqual(ui_flows.pinned_labels([uri], dict(canonical="trim", variants=[]))["en-US"], shipped)
+        automation = {"op": "navigate.toggle_view", "read": "automation_visible"}
+        self.assertTrue(probe.recipe_verified(automation, {"differs": True}, False, True))
+        self.assertFalse(probe.recipe_verified(automation, {"differs": True}, True, True))
+        zoom = {"op": "navigate.set_zoom", "read": "zoom"}
+        self.assertTrue(probe.recipe_verified(zoom, {"differs": True}, 169143, 1673278))
+        it = Mock()
+        it.get.side_effect = lambda e, k: e[k]
+        master = {"AXValue": 240.0, "AXValueDescription": "0.0 dB"}
+        self.assertTrue(probe.twice_shown(it, [master, dict(master)]))
+        self.assertFalse(probe.twice_shown(it, [master, dict(master, AXValueDescription="3.0 dB")]))
+
     def test_swallowed_press_cannot_be_promoted_by_later_success(self):
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.generate(retain=False)
         sample = dict(logic=ui_flows.LOGIC, locale="ko-KR", date="2026-12-26T01:00:00+00:00",
                       control="track_focus", path="AXPress", verified=True, observed=1, before=0, expected=1)
         ui_flows.apply_evidence(data, [dict(sample, verified=False, observed=0), sample])
-        self.assertEqual(data["locales"]["ko-KR"]["track_focus"]["preferred"][0]["state"], "unmeasured")
+        plan = data["locales"]["ko-KR"]["track_focus"]["preferred"][0]
+        self.assertEqual(plan["state"], "failed")
+        self.assertEqual(plan["evidence"]["observed"], 0)
+
+    def test_slider_that_moves_one_step_per_write_is_walked_to_its_target(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        with TemporaryDirectory() as out:
+            it, at = Mock(out=Path(out)), [240.0]
+            it.get.return_value = 1
+            def step(element, name, target):
+                at[0] += 1 if target > at[0] else -1
+                return 0
+            it.ax.set.side_effect = step
+            with patch.object(probe, "owned"), patch.object(probe, "capabilities", return_value={"settable": True}):
+                self.assertEqual(probe.attempt(it, {}, "gain", "AXValue", lambda: "slider", 250.0, lambda: at[0]), 250.0)
+            self.assertEqual(it.ax.set.call_count, 10)
 
     def test_zero_ax_status_without_a_state_change_is_a_failed_observation(self):
         from tempfile import TemporaryDirectory

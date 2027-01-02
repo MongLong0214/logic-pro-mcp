@@ -26,6 +26,7 @@ extension SetupDoctor {
             // Preserve whole-millisecond, sequential timing while registry order drives execution.
             check.durationMs = (max(0, context.runtime.monotonicNowMs() - start)).rounded()
             checks.append(check)
+            context.runtime.progress?.record(check, profile: context.doctorProfile, client: context.clientProfile)
         }
         return checks
     }

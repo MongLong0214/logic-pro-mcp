@@ -585,6 +585,7 @@ struct MutationSagaTests {
         )
 
         #expect(outcome.state == .fullyCompensated)
+        #expect(outcome.stopReason == "cancelled")
         #expect(!outcome.complete)
         #expect(outcome.journal.first?.verificationEvidence?.disposition == .applied)
         #expect(outcome.journal.first?.compensationEvidence?.disposition == .verified)
@@ -622,7 +623,7 @@ struct MutationSagaTests {
             )
         }
 
-        await probe.waitUntilEntered()
+        try await waitForEntry(of: execution) { await probe.waitUntilEntered() }
         let cancelResult = await SystemDispatcher.handle(
             command: "saga_cancel",
             params: ["idempotency_key": .string(plan.idempotencyKey)],
@@ -895,7 +896,7 @@ struct MutationSagaTests {
     }
 
     @Test
-    func testIdempotencyAndDefaultOff() async {
+    func testIdempotencyAndDefaultOn() async {
         let flag = "LOGIC_MCP_ADR004_MUTATION_SAGA"
         let previous = getenv(flag).map { String(cString: $0) }
         unsetenv(flag)
@@ -907,6 +908,10 @@ struct MutationSagaTests {
             }
         }
 
+        #expect(FeatureFlags.adr004MutationSaga)
+        setenv(flag, "1", 1)
+        #expect(FeatureFlags.adr004MutationSaga)
+        setenv(flag, "0", 1)
         #expect(!FeatureFlags.adr004MutationSaga)
         let registry = TargetRegistry()
         let target = await bind(registry, index: 0, name: "Idempotent")

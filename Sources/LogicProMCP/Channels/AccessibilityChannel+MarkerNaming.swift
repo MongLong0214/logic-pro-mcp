@@ -18,7 +18,7 @@ extension AccessibilityChannel {
     private static func settled<Value>(_ read: () -> Value?) -> Value? {
         for attempt in 1...10 {
             if let value = read() { return value }
-            if attempt < 10 { usleep(50_000) }
+            if attempt < 10 { ReadbackPoll.timing.sleep(50_000) }
         }
         return nil
     }

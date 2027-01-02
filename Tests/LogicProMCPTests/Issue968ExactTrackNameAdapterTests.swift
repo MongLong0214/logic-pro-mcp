@@ -91,6 +91,8 @@ private final class ExactNameFixture: @unchecked Sendable {
     var additionalPassiveMixerStrips: [AXUIElement] = []
     var unreadPassiveMixerMetadata = false
     var passiveMixerHasValue = false
+    var delayedEditorReads = 0
+    var menuOpenedForDelay = false
     var menuEditorValueWrites: [String] = []
     var menuEditorSetterAcknowledgesOnly = false
     var onMenuEditorValueSet: (@Sendable () -> Void)?
@@ -100,8 +102,8 @@ private final class ExactNameFixture: @unchecked Sendable {
     var coupledPeerNameField: AXUIElement?
     var onMirrorReadAfterWrite: (@Sendable () -> Void)?
     var peerNameReadsAfterWrite = 0
-    var peerNameReadsAtLastMirror = 0
-    var mostPeerReadsBeforeMirror = 0
+    var peerNameReadsAtMirror: [Int] = []
+    var foreignPeerNameAtRead: Int?
     var reportsMissingFocus = false
     var popupFocusedWindowIsNoValue = false
     var physicalOwnerDocumentReads = 0
@@ -143,6 +145,11 @@ private final class ExactNameFixture: @unchecked Sendable {
             ax: builder.makeAXRuntime(
                 appElement: app,
                 attributeValueHandler: { [self] element, attribute in
+                    if menuOpenedForDelay, delayedEditorReads > 0, CFEqual(element, app),
+                       attribute == kAXFocusedUIElementAttribute as String {
+                        delayedEditorReads -= 1
+                        return .some(rail)
+                    }
                     if countingRename { measuredReads.attributes += 1 }
                     if CFEqual(element, window), attribute == kAXDocumentAttribute as String {
                         physicalOwnerDocumentReads += 1
@@ -158,11 +165,11 @@ private final class ExactNameFixture: @unchecked Sendable {
                        attribute == kAXDescriptionAttribute as String {
                         peerNameReadsAfterWrite += 1
                         onPeerNameReadAfterWrite?(peerNameReadsAfterWrite)
+                        if peerNameReadsAfterWrite == foreignPeerNameAtRead { return .some("Foreign peer" as AnyObject) }
                     }
                     if !writes.isEmpty, let coupledNameField, CFEqual(element, coupledNameField),
                        attribute == kAXValueAttribute as String {
-                        mostPeerReadsBeforeMirror = max(mostPeerReadsBeforeMirror, peerNameReadsAfterWrite - peerNameReadsAtLastMirror)
-                        peerNameReadsAtLastMirror = peerNameReadsAfterWrite
+                        peerNameReadsAtMirror.append(peerNameReadsAfterWrite)
                         onMirrorReadAfterWrite?()
                     }
                     if let renameMenuItem, CFEqual(element, renameMenuItem), attribute == kAXTitleAttribute as String {
@@ -289,6 +296,7 @@ private final class ExactNameFixture: @unchecked Sendable {
                             return true // Acknowledgement is not acquisition of the held window's editor.
                         }
                         if let menuFocusedEditor {
+                            menuOpenedForDelay = true
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, menuFocusedEditor)
                         } else {
                             builder.setChildren(header, [field])
@@ -1142,10 +1150,11 @@ struct Issue968ExactTrackNameAdapterTests {
         return (f, editor)
     }
 
-    @Test(arguments: ["noFocusCommit", "appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn",
+    @Test(arguments: ["delayed", "noFocusCommit", "appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn",
                       "preexisting", "foreignRail", "lostRail", "previewOnly", "cancelFailed"])
     func stackParentRename(_ fault: String) throws {
         let (f, editor) = applicationEditorFixture()
+        if fault == "delayed" { f.delayedEditorReads = 3 }
         f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, fault == "preexisting" ? editor : f.rail)
         if fault == "noFocusCommit" {
             f.reportsMissingFocus = true
@@ -1192,7 +1201,7 @@ struct Issue968ExactTrackNameAdapterTests {
             #expect(f.typedCodeUnits.isEmpty)
             return
         }
-        let success = fault == "appOnly" || fault == "acquired"
+        let success = ["appOnly", "acquired", "delayed"].contains(fault)
         let pending = ["memberDrift", "selectionDrift", "cancelFailed"].contains(fault)
         let uncertain = pending || ["previewOnly", "afterReturn", "lostRail"].contains(fault)
         if success || fault == "afterReturn" || fault == "previewOnly" {
@@ -1390,7 +1399,7 @@ struct Issue968ExactTrackNameAdapterTests {
     }
 
     @Test(arguments: ["healthy", "passive_name", "passive_mixer", "passive_mixer_editor", "passive_mixer_settable", "passive_mixer_value", "passive_mixer_unread", "passive_mixer_window", "passive_mixer_document", "passive_mixer_retired", "passive_mixer_unheld_focus", "refuse_second", "cancel_second", "newer_first", "selection_ack_only", "peer_after_first", "editing_after_first", "project_after_first",
-        "swap", "duplicate", "swap_refuse_second", "duplicate_cancel_second", "swap_cancel_after_both", "duplicate_cancel_after_both", "swap_newer_first", "duplicate_peer_after_first"])
+        "swap", "duplicate", "swap_refuse_second", "swap_cancel_second", "duplicate_cancel_second", "swap_cancel_after_both", "duplicate_cancel_after_both", "swap_newer_first", "duplicate_peer_after_first"])
     func canonicalDistinctNamesShareOrderedReceiptsAndOwnedCompensation(_ scenario: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
@@ -1551,6 +1560,12 @@ struct Issue968ExactTrackNameAdapterTests {
                         sagaLiveReadback: .unavailable, approvedSessionRepair: approval)
                 }
                 let body = try #require(sharedJSONObject(sharedToolText(await run())))
+                if scenario == "swap_cancel_second" {
+                    let statuses = try #require(body["step_status"] as? [[String: String]])
+                    let states = statuses.compactMap { $0["status"] }
+                    #expect(states == ["recovered", "not_run"])
+                    #expect(f.builder.attributeValue(f.field, kAXDescriptionAttribute as String) as? String == "A")
+                }
                 if change.hasPrefix("passive_mixer_") {
                     #expect(body["saga_state"] as? String != "completed")
                     #expect(f.writes.isEmpty && f.menuEditorValueWrites.isEmpty && f.selectionWrites.isEmpty)
@@ -1613,6 +1628,63 @@ struct Issue968ExactTrackNameAdapterTests {
                 #expect(f.selectionWrites.count == selectionWrites)
                 #expect(f.events == events)
                 #expect(f.routedOperations == routes)
+            }
+        }
+    }
+
+    /// 13.0.1, 12-31 (measure_firstname, q1688ret): the only name of a plan was on a track that was not selected. The plan
+    /// kept no place to come back to, the writer selected nothing, and the name was refused.
+    @Test func theOnlyNameOfAPlanSelectsItsTrackAndGivesTheSelectionBack() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let f = ExactNameFixture()
+                let (other, otherName) = f.appendTrack(name: "B", selected: false)
+                let (capture, project, _, _, mirror) = try await f.coupledCapture(peerStripName: "B", includePeerAssociation: true)
+                let second = try #require(capture.issued?.byRow[1]), otherMirror = try #require(f.coupledPeerNameField)
+                let request = SessionPopulationObservation.Request(domains: [.tracks, .strips, .associations])
+                let report = SessionPopulationObservation.build(request: request, capture: capture)
+                let retained = await f.cache.retainSessionReport(id: capture.captureID,
+                    json: String(decoding: try JSONEncoder().encode(report), as: UTF8.self),
+                    capturedEpoch: capture.projectEpoch, capturedPath: capture.project.filePath,
+                    capture: capture, request: request)
+                #expect(retained)
+                let raw: [String: Value] = ["schema": .string(ProjectSessionAudit.intentPolicySchema),
+                    "project_ref": .string(project.rawValue), "targets": .array([
+                        .object(["handle": .string("only"), "track_ref": .string(second.rawValue)])])]
+                guard case .accepted(let policy) = ProjectSessionAudit.parseIntentPolicy(raw) else {
+                    Issue.record("the policy of one name must parse"); return
+                }
+                let plan = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: policy, policyValue: .object(raw),
+                    names: [.init(target: "only", name: "D")], capture: capture, request: request, snapshotCurrent: true)
+                let stored = await f.cache.retainRepairPlan(plan, snapshotID: capture.captureID)
+                #expect(stored)
+                let journal = SagaJournal()
+                let approval = try #require(await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
+                    key: "only-name", cache: f.cache, registry: f.registry, journal: journal))
+                #expect(approval.plan.steps.map(\.targetRef) == [second])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
+                f.permitsSelection = true
+                f.onConfirm = {
+                    f.builder.setAttribute(mirror, kAXValueAttribute as String,
+                        f.builder.attributeValue(f.field, kAXDescriptionAttribute as String))
+                    f.builder.setAttribute(otherMirror, kAXValueAttribute as String,
+                        f.builder.attributeValue(otherName, kAXDescriptionAttribute as String))
+                }
+                let runtime = f.runtime
+                let result = await SystemDispatcher.handle(command: "saga_execute", params: [:], router: f.router,
+                    cache: f.cache, targetRegistry: f.registry, dialogPresent: { false },
+                    sagaJournal: journal, mutationGate: LogicMutationGate(), sagaRefreshAfterWrite: {},
+                    liveTrackName: { AXLogicProElements.trackName(at: $0, runtime: runtime) },
+                    liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) },
+                    sagaLiveReadback: .unavailable, approvedSessionRepair: approval)
+                let body = try #require(sharedJSONObject(sharedToolText(result)))
+                #expect(body["saga_state"] as? String == "completed", "\(body)")
+                #expect(f.writes == ["D"])
+                #expect(f.selectionWrites.count == 2)
+                let first = try #require(AXValueExtractors.extractSelectedState(f.header, runtime: runtime.ax))
+                let last = try #require(AXValueExtractors.extractSelectedState(other, runtime: runtime.ax))
+                #expect(first)
+                #expect(!last)
             }
         }
     }
@@ -2099,6 +2171,54 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
+    @Test(arguments: ["ok", "disk", "save", "color"])
+    func restoredNamesRequireVerifiedColorGeneration(_ fault: String) async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try SavedTrackColorTests.Document(dir)
+        let target = try doc.reader.read(doc.url.path).reading(0)
+        let written = await doc.write(target, 81, 73)
+        let expected = try #require(written.digest)
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = ExactNameFixture("Target")
+            _ = f.appendTrack(name: "Control", selected: false)
+            let (project, ref) = try await f.prepare(typedProducer: true)
+            let applied = await f.apply(project: project, target: ref, before: "Target", after: "Voice")
+            let restored = await f.inverse(try #require(applied.inverse))
+            #expect(restored.status == .applied)
+            #expect(f.writes == ["Voice", "Target"])
+        }
+        let file = try OfflineProjectEditor.projectDataURL(doc.url)
+        func recolor() throws {
+            var data = try LogicProjectData(bytes: Array(Data(contentsOf: file)))
+            try data.setTrackColour("Audio 1", 75)
+            try Data(data.bytes).write(to: file)
+        }
+        if fault == "disk" { try recolor() }
+        doc.dirty = true
+        let (saved, digest) = await ApprovedSessionRepair.restoredColorDigest(
+            path: doc.url.path, expected: expected, reader: doc.reader, save: { _ in
+                #expect(fault != "disk")
+                if fault == "save" { return false }
+                if fault == "color" {
+                    do { try recolor() }
+                    catch { Issue.record("\(error)"); return false }
+                }
+                doc.dirty = false
+                return true
+            }, colorsMatch: { $0.reading(0).palette_index == 73 && $0.reading(1).palette_index == 81 })
+        do {
+            let held = saved == (fault == "ok" || fault == "color")
+            #expect(held)
+        }
+        if let digest {
+            let inverse = await doc.write(target, 73, 81, digest: digest)
+            #expect(inverse.verified)
+            #expect(try doc.reader.read(doc.url.path).rows.map(\.name) == ["Target", "Control"])
+        }
+        #expect(doc.selections == (fault == "ok" ? 2 : 1))
+    }
+
     @Test func canonicalNameJournalCancellationUsesTheSameOwnedInverseAndReplay() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
@@ -2187,9 +2307,13 @@ struct Issue968ExactTrackNameAdapterTests {
                 // Unknown association is not an observed empty affected-object set.
                 #expect(step["associated_strip_names"] == .null)
             }
-            #expect(body["executable"] == .bool(false))
+            #expect(body["executable"] == .bool(observation == "observed"))
             let blocked = try #require(step["blocked_reasons"]?.arrayValue)
-            #expect(blocked.contains(.string("naming_preservation_adapter_unavailable")))
+            switch observation {
+            case "observed": #expect(blocked.isEmpty)
+            case "stale": #expect(blocked == [.string("snapshot_changed")])
+            default: #expect(blocked.contains(.string("naming_preservation_adapter_unavailable")))
+            }
             #expect(f.routedOperations.isEmpty && f.writes.isEmpty && f.events.isEmpty)
         }
     }
@@ -2806,10 +2930,25 @@ struct Issue968ExactTrackNameAdapterTests {
             _ = healthy.appendTrack(name: "Peer", selected: false)
             let (baseline, baselineProject, baselineTarget, _, _) = try await healthy.coupledCapture()
             #expect((await healthy.applyCoupled(baseline, project: baselineProject, target: baselineTarget)).status == .applied)
-            let finalRead = healthy.peerNameReadsAfterWrite
-            #expect(finalRead > 0)
-            #expect(healthy.mostPeerReadsBeforeMirror == 1,
-                "One fresh peer-name pass before each deciding pair read; do not repeat the complete peer census")
+            // A walk that looks for the Mixer also meets the peer's field. Only a reading whose other answer stops the
+            // certificate checks the peer's name.
+            var checks: [Int] = []
+            for read in 1...max(1, healthy.peerNameReadsAfterWrite) {
+                let g = ExactNameFixture()
+                _ = g.appendTrack(name: "Peer", selected: false)
+                let (capture, project, target, _, _) = try await g.coupledCapture()
+                g.foreignPeerNameAtRead = read
+                if (await g.applyCoupled(capture, project: project, target: target)).status != .applied { checks.append(read) }
+            }
+            let finalRead = try #require(checks.last)
+            #expect(!healthy.peerNameReadsAtMirror.isEmpty)
+            var previous = 0
+            for mirrorRead in healthy.peerNameReadsAtMirror {
+                let passes = checks.filter { $0 > previous && $0 <= mirrorRead }.count
+                #expect(passes == 1,
+                    "One fresh peer-name pass before each deciding pair read; do not repeat the complete peer census")
+                previous = mirrorRead
+            }
             let f = ExactNameFixture()
             _ = f.appendTrack(name: "Peer", selected: false)
             let (capture, project, target, _, mirror) = try await f.coupledCapture()

@@ -33,6 +33,10 @@ extension AXLogicProElements {
             static let bounce = AXLocalePolicy.mixerBounceButton
             static let dim = AXLocalePolicy.masterStripDimButton
             static let assign = AXLocalePolicy.mixerAssignKnob
+            // An empty instrument slot: Apple's word, or its short form (13.0.1: es `Inst`, de `Instrument`).
+            // Not in `buttons`: a setting or output may carry this name.
+            static let instrument = AXLocalePolicy.trackTypeInstrument
+            static let instrumentShort = AXLocalePolicy.mixerTypeFilterInstrument
         }
 
         // A population may ask for specific slot evidence (including a Send knob)
@@ -200,19 +204,32 @@ extension AXLogicProElements {
                 guard isRow(i + 1, group) else { return nil }
                 i += 2
             }
-            if routed, isRow(i, group) {
-                i += 1
-                guard isRow(i, button, Anchor.midi) else { return nil }
-                result[i] = .midiEffect
-                i += 1
-            } else {
-                guard isRow(i, button, Anchor.mode) else { return nil }
+            if isRow(i, button, Anchor.mode) {
                 i += 1
                 if routed {
                     guard endpoint(i) else { return nil }
                     result[i] = .input
                 } else if !isRow(i, button, Anchor.mastering) { return nil }
                 i += 1
+            } else {
+                // #2048: a software instrument's strip (13.0.1, probe_2048_strips.py). Its instrument slot is
+                // a group without a bar; empty, a button known by its name only, because an input slot whose
+                // channel mode is missing looks the same. The insert below an empty slot has no bar.
+                guard routed else { return nil }
+                func emptyInstrument(_ index: Int) -> Bool {
+                    isRow(index, button, Anchor.instrument) || isRow(index, button, Anchor.instrumentShort)
+                }
+                if isRow(i, group), emptyInstrument(i + 1) { i += 1 }
+                let drawn = isRow(i, group) || emptyInstrument(i)
+                if drawn { i += 1 }
+                if isRow(i, button, Anchor.midi) {
+                    result[i] = .midiEffect
+                    i += 1
+                } else if !drawn {
+                    // Neither row: as well an audio or Aux strip whose input is hidden, and "no input"
+                    // would be a false report.
+                    return nil
+                }
             }
             return i == end ? result : nil
         }

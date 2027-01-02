@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from recipe_runner import FIXTURE, Live
+from recipe_runner import FIXTURE, Live, wait_for
 
 
 def require(ok, detail):
@@ -53,11 +53,13 @@ def read(it, window, digit=None):
                 tempo_group = group
             values.append(str(value))
         position, tempo, smpte = values
-        events.append(dict(position=position, tempo=float(tempo), smpte=smpte))
+        events.append(dict(position=position, tempo=float(tempo.replace(",", ".")), smpte=smpte))
     if digit is not None:
         sliders = it.ax.children(tempo_group)
-        require(len(sliders) == 7 and all(it.get(e, "AXRole") == "AXSlider"
-                and it.get(e, "AXDescription") == f"Segment {i}" for i, e in enumerate(sliders)),
+        labels = [it.get(e, "AXDescription") for e in sliders]
+        require(len(sliders) == 7 and all(it.get(e, "AXRole") == "AXSlider" for e in sliders)
+                and any(labels == [pattern.replace("%ld", str(i)) for i in range(7)]
+                        for pattern in it.L.label("tempoListSegment")[1]),
                 "unmeasured digit control")
         return events, sliders[digit]
     return events
@@ -152,6 +154,37 @@ def diagnostic(exc):
     frame = next((f for f in reversed(frames) if f.filename == __file__), frames[-1])
     traceback.print_exception(type(exc), exc, exc.__traceback__)
     return f"{frame.filename}:{frame.lineno} {exc!r}"
+
+
+MODES = {"keep": "keepProjectTempo", "adapt": "adaptProjectTempo", "automatic": "automaticProjectTempo"}
+
+
+def read_mode(it):
+    """Open our own page. Never use the server's reported setting as evidence."""
+    def pages():
+        return [w for w in it.get(it.app(), "AXWindows") or []
+                if it.L.matches((it.get(w, "AXTitle") or "").split(" - ")[-1], "projectSettingsWindowTitle")]
+
+    require(owned(it, it.window()) and not pages(), "lost copy or settings left open")
+    # A press on a menu item whose menu was never opened can answer 0 and do nothing; nothing is shown then.
+    for _ in range(2):
+        it.press_menu(["fileMenuBar", "projectSettingsMenuItem", "smartTempoSettingsMenuItem"])
+        if wait_for(pages, bool, 4):
+            break
+    page, = pages()
+    require((it.get(page, "AXTitle") or "").rsplit(" - ", 1)[0] in (it.copy.name, it.copy.stem),
+            "settings page for a different project")
+    try:
+        def choices():
+            return [(mode, it.get(e, "AXValue")) for e, _ in it.ax.walk(page, 12)
+                    if it.get(e, "AXRole") == "AXPopUpButton"
+                    for mode, key in MODES.items() if it.L.matches(it.get(e, "AXValue"), key)]
+        (mode, raw), = wait_for(choices, bool, 3)
+        it.note(mode=mode, popup_value=raw, page=it.get(page, "AXTitle"))
+        return mode
+    finally:
+        it.ax.perform(it.get(page, "AXCloseButton"), "AXPress")
+        require(not wait_for(pages, lambda ws: not ws, 3), "settings did not close")
 
 
 def run(it, passed, failures):
@@ -280,13 +313,45 @@ def run(it, passed, failures):
         # trial checks the inverse against the independently read map, including derived SMPTE.
         trial(name+"-inverse", reply["inverse"], before)
 
+    def mode_trial(target):
+        baseline = stable()
+        original = read_mode(it)
+        reading, refused = it.call("project.tempo_mode", {})
+        require(not refused and reading.get("mode") == original and reading.get("settings_closed")
+                and reading.get("write_attempted") is False, reading)
+        initial = original
+        try:
+            # Exercise a real transition even for the fixture's original mode.
+            if target == original:
+                initial = next(mode for mode in MODES if mode != target)
+                setup, failed = it.call("project.tempo_mode", dict(mode=initial, confirmed=True))
+                require(not failed and read_mode(it) == initial and stable() == baseline, setup)
+            reply, denied = it.call("project.tempo_mode", dict(mode=target, confirmed=True))
+            actual = read_mode(it)
+            require(not denied and reply.get("state") == "A" and reply.get("mode") == target == actual
+                    and reply.get("write_attempted") is True and reply.get("inverse") == dict(mode=initial, confirmed=True)
+                    and stable() == baseline, (reply, actual, baseline, read(it, window)))
+            back, failed = it.call("project.tempo_mode", reply["inverse"])
+            restored = read_mode(it)
+            it.note(point="mode-"+target, initial=initial, observed=actual, restored=restored,
+                    before=baseline, after=read(it, window))
+            require(not failed and back.get("state") == "A" and restored == initial and stable() == baseline,
+                    (back, initial, restored, read(it, window)))
+        finally:
+            if owned(it, it.window()) and read_mode(it) != original:
+                reset, failed = it.call("project.tempo_mode", dict(mode=original, confirmed=True))
+                require(not failed and read_mode(it) == original, reset)
+        check("mode-"+target, stable() == baseline, (baseline, read(it, window)))
+
     for size, kind in [(1, "single"), (2, "multiple")]:
         if size == 2:
             it.call("transport.goto_position", {"bar": 5})
             require(owned(it, window) and not it.overlays(), "cannot prepare second event")
             create, = [e for e, _ in it.ax.walk(window, 10) if it.get(e, "AXRole") == "AXButton"
                        and (it.get(e, "AXDescription") or "").casefold() in
-                       ("create new tempo event", "새로운 템포 이벤트 생성")]
+                       ("create new tempo event", "새로운 템포 이벤트 생성", "neues tempo-event erzeugen", "crear evento de tempo",
+                        "créer un évènement de tempo", "crea nuovo evento di ritmo", "新規テンポイベントを作成します",
+                        "criar um novo evento de andamento", "创建新速度事件", "製作新的拍速事件")]
             it.ax.perform(create, "AXPress")
             time.sleep(1)
         before = stable()
@@ -327,6 +392,291 @@ def run(it, passed, failures):
         attempt([kind+"-fractional-settle", fractional],
                 lambda: timing(kind+"-fractional-settle", before, higher, fractional, bool(resource), -3))
 
+    # Last: once Project Settings was open, a second reader replaces the rows of the list (LB-240), so no
+    # sampling beside the server after this point.
+    for target in MODES:
+        attempt(["mode-"+target], lambda: mode_trial(target), baseline=stable())
+
+
+def select_region(it, region):
+    require(owned(it, it.tracks) and it.front() == it.L.LOGIC_BUNDLE, "lost Tracks")
+    regions = it.regions(it.tracks)
+    require(region in regions, "region replaced")
+    for selected in (False, True):
+        for item in regions:
+            if (item == region) == selected and bool(it.get(item, "AXSelected")) != selected:
+                it.ax.set(item, "AXSelected", selected)
+    time.sleep(.5)
+    flags = [it.get(item, "AXSelected") for item in it.regions(it.tracks)]
+    require(flags == [item == region for item in regions], ("selection", flags))
+
+
+def is_audio(it, item):
+    # In Italian, Portuguese and Traditional Chinese the help names no kind; the fixture's two recordings are named v030-.
+    text = it.get(item, "AXHelp")
+    if any(it.L.matches(text, k) for k in ("regionKindMidi", "regionKindDrummer")):
+        return False
+    return it.L.matches(text, "regionKindAudio") or (it.get(item, "AXDescription") or "").startswith("v030-")
+
+
+def midi_refusal(it):
+    from probe_305 import foreground_tracks
+    it.tracks = it.window()
+    foreground_tracks(it, it.tracks)
+    midi = next(e for e in it.regions() if it.L.matches(it.get(e, "AXHelp"), "regionKindMidi") or not is_audio(it, e))
+    select_region(it, midi)
+    before = it.read_regions()
+    reply, failed = it.call("edit.region_tempo", dict(flex=True, confirmed=True))
+    require(failed and reply.get("write_attempted") is False and it.read_regions() == before
+            and it.get(midi, "AXSelected") and not it.popup_windows(), reply)
+
+
+def inspector_menus(it, pane):
+    # Logic can attach the menu inside the inspector, beside the button.
+    return [e for e, _ in it.ax.walk(pane, 15) if it.get(e, "AXRole") == "AXMenu"]
+
+
+def marker_question(it, sheet):
+    children = it.ax.children(sheet)
+    texts = [it.get(e, "AXValue") for e in children if it.get(e, "AXRole") == "AXStaticText"]
+    buttons = [(e, it.get(e, "AXTitle") or it.get(e, "AXDescription"))
+               for e in children if it.get(e, "AXRole") == "AXButton"]
+    require(len(children) == 4 and len(texts) == len(buttons) == 2
+            and "\n".join(texts) in it.L.label("deleteManualFlexMarkers")[1], (texts, buttons))
+    cancel, = [e for e, label in buttons if it.L.matches(label, "cancelButton")]
+    require(any(it.L.matches(label, "okButton") for _, label in buttons), buttons)
+    return cancel, texts, [label for _, label in buttons]
+
+
+def region_trials(it, points, passed, failures):
+    from probe_305 import foreground_tracks
+    it.tracks = it.window()
+    foreground_tracks(it, it.tracks)
+    audio = [e for e in it.regions() if is_audio(it, e)]
+    target, = [e for e in audio if it.get(e, "AXDescription") == "v030-tone2"]
+    peer = next(e for e in audio if e != target)
+    select_region(it, target)
+    if not it.inside(9, "AXGroup", "mixerInspectorContext"):
+        it.ax.perform(it.pane("inspector"), "AXPress")
+        time.sleep(.6)
+
+    def rows():
+        pane = it.inside(9, "AXGroup", "mixerInspectorContext")
+        nodes = [(e, it.get(e, "AXRole"), it.get(e, "AXDescription")) for e, _ in it.ax.walk(pane, 15)]
+        names = {s.casefold() for s in it.L.label("regionHelpKeyword")[1]}
+        start = next(i for i, (_, role, text) in enumerate(nodes)
+                     if role == "AXButton" and (text or "").casefold() in names)
+        end = next((i for i, (_, role, text) in enumerate(nodes) if i > start and role == "AXButton"
+                    and it.L.matches(text, "quantizeModePopupValue")), start + 1)
+        return nodes[start:end]
+
+    def control(key, role="AXButton"):
+        if key == "regionHelpKeyword":
+            return rows()[0][0]
+        item, = [e for e, kind, text in rows() if kind == role and it.L.matches(text, key)]
+        return item
+
+    def expanded(key):
+        if key == "regionHelpKeyword":
+            return any(role == "AXButton" and it.L.matches(text, "regionGeneral") for _, role, text in rows())
+        state = it.get(control(key), "AXValue")
+        require(any(it.L.matches(state, k) for k in ("regionExpanded", "regionCollapsed")), (key, state))
+        return it.L.matches(state, "regionExpanded")
+
+    def unfold(key, wanted):
+        if expanded(key) != wanted:
+            require(owned(it, it.tracks) and not it.popup_windows(), "lost inspector")
+            it.ax.perform(control(key), "AXPress")
+            time.sleep(.5)
+            require(expanded(key) == wanted, key)
+
+    def read_settings(region=target):
+        require([e for e in it.regions(it.tracks) if it.get(e, "AXSelected")] == [region],
+                "inspection target changed")
+        box = it.get(control("regionFlex", "AXCheckBox"), "AXValue")
+        title = it.get(control("regionSmartTempo"), "AXValue")
+        require(box in (0, 1) and title, (box, title))
+        return dict(flex=bool(box), smart_tempo=title)
+
+    def check(name, fn):
+        try:
+            fn()
+            passed.add(name)
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            failures[name] = diagnostic(exc)
+
+    unfold("regionHelpKeyword", True)
+    unfold("regionGeneral", True)
+    unfold("regionMore", True)
+    baseline = read_settings()
+    select_region(it, peer)
+    other = read_settings(peer)
+    select_region(it, target)
+    peer_changes = []
+
+    def compare_peer():
+        select_region(it, peer)
+        try:
+            seen = read_settings(peer)
+            if seen != other:
+                peer_changes.append(seen)
+            require(not peer_changes, peer_changes)
+        finally:
+            select_region(it, target)
+
+    def reading():
+        unfold("regionMore", False)
+        unfold("regionGeneral", False)
+        try:
+            reply, failed = it.call("edit.region_tempo")
+            require(not expanded("regionGeneral"), reply)
+            unfold("regionGeneral", True)
+            require(not expanded("regionMore"), reply)
+            unfold("regionMore", True)
+            require(not failed and reply.get("write_attempted") is False and read_settings() == baseline
+                    and all(reply.get(k) == v for k, v in baseline.items()), reply)
+        finally:
+            unfold("regionGeneral", True)
+            unfold("regionMore", True)
+
+    def sheets():
+        children = it.get(it.tracks, "AXChildren")
+        require(children and owned(it, it.tracks), "unreadable Tracks window")
+        roles = [(e, it.get(e, "AXRole")) for e in children]
+        require(all(role for _, role in roles), "unreadable window child")
+        return [e for e, role in roles if role == "AXSheet"]
+
+    first_off = True
+
+    def change(key, value):
+        nonlocal first_off
+        before = read_settings()
+        params = {key: value, "confirmed": True}
+        if key == "smart_tempo":
+            params["delete_flex_markers"] = True
+        reply, failed = it.call("edit.region_tempo", params)
+        require(not it.popup_windows() and not sheets(), "popup or sheet still open")
+        if first_off and key == "smart_tempo" and it.L.matches(value, "regionTempoOff") and not failed:
+            first_off = False
+            require("cannot restore" in reply.get("inverse_warning", ""), reply)
+        actual = read_settings()
+        it.note(requested=value, before=before, observed=actual)
+        require(not failed and reply.get("state") == "A" and actual[key] == value == reply.get(key)
+                and reply.get("write_attempted") == (before[key] != value)
+                and reply.get("inverse") == {key: before[key], "confirmed": True}
+                and (key == "flex" or reply.get("popup_closed") is True), (reply, actual))
+        compare_peer()
+        return reply["inverse"]
+
+    def flex_trial(value):
+        if read_settings()["flex"] == value:
+            change("flex", not value)
+        change("flex", value)
+
+    check("region-read", reading)
+    check("flex-off", lambda: flex_trial(False))
+    check("flex-on", lambda: flex_trial(True))
+    entries = []
+
+    def discover():
+        # A deliberately unknown title asks the production menu owner to
+        # enumerate and cancel. Never leave a second, probe-owned popup.
+        before = read_settings()
+        reply, refused = it.call("edit.region_tempo", dict(smart_tempo="__measure_304__", confirmed=True))
+        print("Smart Tempo entries", json.dumps(reply.get("entries"), ensure_ascii=False), flush=True)
+        require(refused and reply.get("write_attempted") is False and reply.get("popup_closed") is True
+                and not it.popup_windows() and read_settings() == before, reply)
+        entries.extend(reply.get("entries", []))
+        require(len(set(entries)) == len(entries) > 1 and before["smart_tempo"] in entries, reply)
+
+    check("smart-tempo-menu", discover)
+
+    def refusal():
+        off, = [e for e in entries if it.L.matches(e, "regionTempoOff")]
+        before = read_settings()
+        require(before["smart_tempo"] != off and not sheets(), before)
+        reply, failed = it.call("edit.region_tempo", dict(smart_tempo=off, confirmed=True))
+        require(failed and reply.get("state") == "C" and reply.get("reason") == "flex_markers_would_be_deleted"
+                and reply.get("write_attempted") is False and reply.get("changed") is False
+                and "delete_flex_markers" in reply.get("hint", "") and not sheets()
+                and not it.popup_windows() and read_settings() == before, reply)
+
+        # LB-241: choose Off ourselves. Only a region still holding manual markers asks again.
+        button = control("regionSmartTempo")
+        app = it.app()
+        pane = it.inside(9, "AXGroup", "mixerInspectorContext")
+
+        def menus():
+            candidates = [e for parent in (button, app, it.tracks) for e in it.ax.children(parent)]
+            candidates.extend(inspector_menus(it, pane))
+            focus = it.get(app, "AXFocusedUIElement")
+            for _ in range(5):
+                if focus is None:
+                    break
+                candidates.append(focus)
+                focus = it.get(focus, "AXParent")
+            return [e for i, e in enumerate(candidates) if e not in candidates[:i] and it.get(e, "AXRole") == "AXMenu"]
+
+        require(pane and not menus() and not it.popup_windows() and it.front() == it.L.LOGIC_BUNDLE,
+                "cannot open Smart Tempo")
+        it.ax.perform(button, "AXPress")
+        popup = wait_for(it.popup_windows, bool, 1)
+        menu = None
+        try:
+            found = wait_for(menus, bool, 3)
+            it.note(smart_tempo_popup=popup, menus=len(found))
+            menu, = found
+            item, = [e for e in it.ax.children(menu) if it.get(e, "AXRole") == "AXMenuItem"
+                     and it.get(e, "AXTitle") == off and it.get(e, "AXEnabled")]
+            require(owned(it, it.tracks) and menus() == [menu] and it.get(target, "AXSelected"), "lost menu")
+            it.ax.perform(item, "AXPress")
+        finally:
+            if menu and wait_for(menus, lambda ms: not ms, 1) == [menu]:
+                it.ax.perform(menu, "AXCancel")
+            if (len(popup) == 1 and it.popup_windows() == popup and not sheets()
+                    and it.get(target, "AXSelected") and it.popup_escape_allowed(popup[0][1])):
+                import Quartz
+                for down in (True, False):
+                    Quartz.CGEventPostToPid(popup[0][1], Quartz.CGEventCreateKeyboardEvent(None, 53, down))
+                require(not wait_for(it.popup_windows, lambda ps: not ps, 2), "Smart Tempo popup remained open")
+        sheet, = wait_for(sheets, bool, 3)
+        cancel, texts, labels = marker_question(it, sheet)
+        try:
+            blocked, denied = it.call("edit.region_tempo", dict(smart_tempo=off, confirmed=True))
+            require(denied and blocked.get("dialog_title") == texts[0] and blocked.get("dialog_buttons") == labels
+                    and blocked.get("dialog_button_count") == 2 and sheets() == [sheet], blocked)
+        finally:
+            require(sheets() == [sheet] and marker_question(it, sheet)[0] == cancel, "sheet changed")
+            it.ax.perform(cancel, "AXPress")
+            require(not wait_for(sheets, lambda ss: not ss, 3), "probe sheet remained open")
+        it.note(marker_question=texts, buttons=labels, before=before, after=read_settings())
+        require(read_settings() == before and not it.popup_windows(), "settings changed after cancellation")
+        compare_peer()
+
+    check("manual-markers-refused", refusal)
+
+    def trial(title):
+        original = read_settings()
+        try:
+            if original["smart_tempo"] == title:
+                change("smart_tempo", next(e for e in entries if e != title))
+            inverse = change("smart_tempo", title)
+            change("smart_tempo", inverse["smart_tempo"])
+        finally:
+            if read_settings()["smart_tempo"] != original["smart_tempo"]:
+                change("smart_tempo", original["smart_tempo"])
+            require(read_settings() == original, read_settings())
+
+    for index, title in enumerate(entries):
+        name = f"smart-tempo-{index+1}-{title}"
+        points.insert(-2, name)
+        check(name, lambda: trial(title))
+    if read_settings()["flex"] != baseline["flex"]:
+        change("flex", baseline["flex"])
+    check("second-audio", compare_peer)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -341,14 +691,15 @@ def main():
     points = ["wrong-project", "precision", "stale-generation", "single", "single-inverse", "stale-peer",
               "multiple", "multiple-inverse", "first", "first-inverse", "single-map", "multiple-map",
               "single-settle", "multiple-settle", "single-fractional-map", "multiple-fractional-map",
-              "single-fractional-settle", "multiple-fractional-settle", "cleanup"]
+              "single-fractional-settle", "multiple-fractional-settle", "mode-keep", "mode-adapt", "mode-automatic",
+              "midi-refused", "region-read", "flex-off", "flex-on", "smart-tempo-menu", "manual-markers-refused", "second-audio", "cleanup"]
     passed, errors, failures = set(), [], {}
 
     def stop(*_):
         raise TimeoutError("probe time limit")
 
     signal.signal(signal.SIGALRM, stop)
-    signal.alarm(390)
+    signal.alarm(490)
     try:
         require(not it.read_logic_running() or it.osa("get count of documents") == "0", "open documents")
         shutil.copytree(FIXTURE, it.copy)
@@ -359,7 +710,37 @@ def main():
         (out / "run.json").write_text(json.dumps(dict(locale=it.locale(), binary=str(args.binary),
             sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(), fixture=str(FIXTURE))))
         it.start()
-        run(it, passed, failures)
+        try:
+            midi_refusal(it)
+            passed.add("midi-refused")
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            failures["midi-refused"] = diagnostic(exc)
+        try:
+            run(it, passed, failures)
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            errors.append(diagnostic(exc))
+        require(it.osa("get path of every document").rstrip("/") == str(it.copy), "lost ownership")
+        it.osa(f'close (every document whose path is {json.dumps(str(it.copy))}) saving no')
+        time.sleep(2)
+        require(it.read_document_count() == 0, "copy still open")
+        shutil.rmtree(it.copy)
+        from probe_305 import audio_source
+        from measure_304_modes import audio_fixture
+        fixture = audio_fixture()
+        audio_source(fixture)
+        require(fixture not in (out, *out.parents), "output inside audio fixture")
+        it.copy = out / "Region304.logicx"
+        it.pinned_document = str(it.copy)
+        shutil.copytree(fixture, it.copy)
+        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
+        it.bring(it.L.LOGIC_BUNDLE)
+        it.ready()
+        require(it.read_document_count() == 1 and owned(it, it.window()), "audio fixture ownership")
+        region_trials(it, points, passed, failures)
     except Exception as exc:
         errors.append(diagnostic(exc))
         if it.server and not isinstance(exc, TimeoutError):

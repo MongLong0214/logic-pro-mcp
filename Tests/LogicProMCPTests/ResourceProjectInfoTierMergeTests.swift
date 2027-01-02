@@ -152,7 +152,7 @@ func cacheProjectNameOnly_usesLiveTransportAndLiveTrackCacheForProjectTrackCount
 
     var transport = TransportState()
     transport.tempo = 127
-    transport.sampleRate = 48_000
+    transport.observedTempo = 127
     transport.lastUpdated = Date()
     await cache.updateTransport(transport)
 
@@ -179,7 +179,7 @@ func cacheProjectNameOnly_usesLiveTransportAndLiveTrackCacheForProjectTrackCount
 }
 
 @Test
-func savedProjectSampleRateOverridesDisagreeingLiveTransport() async throws {
+func savedProjectSampleRateWithFreshTransportButUnreadTempo() async throws {
     let cache = StateCache()
 
     var liveProject = ProjectInfo()
@@ -188,7 +188,6 @@ func savedProjectSampleRateOverridesDisagreeingLiveTransport() async throws {
     await cache.updateProject(liveProject)
 
     var transport = TransportState()
-    transport.sampleRate = 44_100
     transport.lastUpdated = Date()
     await cache.updateTransport(transport)
 
@@ -203,13 +202,13 @@ func savedProjectSampleRateOverridesDisagreeingLiveTransport() async throws {
     let data = try #require(envelope["data"] as? [String: Any])
 
     #expect(data["sampleRate"] as? Int == 48_000)
+    #expect(data["tempo"] as? Double == 80)
 }
 
 @Test(arguments: [44_100, 48_000, 96_000])
-func savedSampleRateIsReportedWhateverTheLiveTransportSays(rate: Int) async throws {
+func savedSampleRateIsReportedWithFreshTransport(rate: Int) async throws {
     let cache = StateCache()
     var transport = TransportState()
-    transport.sampleRate = 44_100
     transport.lastUpdated = Date()
     await cache.updateTransport(transport)
     let bundle = ensureFixtureBundle(at: FileManager.default.temporaryDirectory
@@ -226,7 +225,6 @@ func savedSampleRateIsReportedWhateverTheLiveTransportSays(rate: Int) async thro
 func invalidSavedProjectSampleRateIsUnknownNotTheTransportDefault() async throws {
     let cache = StateCache()
     var transport = TransportState()
-    transport.sampleRate = 44_100
     transport.lastUpdated = Date()
     await cache.updateTransport(transport)
     let bundle = ensureFixtureBundle(at: FileManager.default.temporaryDirectory
@@ -263,7 +261,7 @@ func cacheProjectNameOnly_rejectsPlaceholderTrackCacheForProjectTrackCount() asy
     guard let data = envelope["data"] as? [String: Any] else {
         Issue.record("data missing"); return
     }
-    #expect(data["trackCount"] as? Int == 0)
+    #expect(data["trackCount"] == nil)
 }
 
 @Test
@@ -292,7 +290,7 @@ func cacheProjectNameOnly_rejectsInspectorContaminatedTrackCacheForProjectTrackC
     guard let data = envelope["data"] as? [String: Any] else {
         Issue.record("data missing"); return
     }
-    #expect(data["trackCount"] as? Int == 0)
+    #expect(data["trackCount"] == nil)
 }
 
 @Test
@@ -319,7 +317,7 @@ func cacheStale_fileMetadata_useFile_sourceProjectFile() async throws {
 }
 
 @Test
-func cacheStale_fileUnreadable_useDefaults_sourceDefault() async throws {
+func cacheStale_fileUnreadable_omitsUnreadValues_sourceDefault() async throws {
     let cache = StateCache()
     let runtime = makeFileReaderRuntime(pathReturnsNil: true)
 
@@ -331,7 +329,7 @@ func cacheStale_fileUnreadable_useDefaults_sourceDefault() async throws {
     guard let data = envelope["data"] as? [String: Any] else {
         Issue.record("data missing"); return
     }
-    #expect(data["tempo"] as? Double == 120)
+    #expect(data["tempo"] == nil)
     #expect(envelope["last_saved_age_sec"] == nil)
 }
 
@@ -406,6 +404,30 @@ func cacheUnpoisoned_afterFileRead() async throws {
     // Cache MUST remain untouched.
     let after = await cache.getProject()
     #expect(after.lastUpdated == .distantPast, "cache must not be written by resource layer")
-    #expect(after.tempo == 120.0, "cache tempo must remain default; got \(after.tempo)")
+    #expect(after.tempo == nil)
     _ = ()
+}
+
+@Test func observedCommonValuesWinOverFileMetadata() async throws {
+    let cache = StateCache()
+    await cache.updateProject(ProjectInfo(name: "Live", tempo: 120, timeSignature: "4/4", trackCount: 0, lastUpdated: Date()))
+    let bundle = ensureFixtureBundle(at: FileManager.default.temporaryDirectory.appendingPathComponent("CommonValues.logicx"))
+    let result = try await ResourceHandlers.read(uri: "logic://project/info", cache: cache, router: ChannelRouter(),
+        fileReader: makeFileReaderRuntime(tempo: 80, numerator: 3, trackCount: 7, bundlePath: bundle))
+    let envelope = try parseEnvelope(result)
+    let data = try #require(envelope["data"] as? [String: Any])
+    #expect(data["tempo"] as? Double == 120)
+    #expect(data["timeSignature"] as? String == "4/4")
+    #expect(data["trackCount"] as? Int == 0)
+}
+
+@Test func subscriptionBaselineCannotRetargetClose() async throws {
+    let cache = StateCache()
+    let bundle = ensureFixtureBundle(at: FileManager.default.temporaryDirectory
+        .appendingPathComponent("BaselineB.logicx", isDirectory: true))
+    await cache.setSessionProject("/tmp/A.logicx")
+    let result = try await ResourceHandlers.read(uri: "logic://project/info", cache: cache,
+        router: ChannelRouter(), fileReader: makeFileReaderRuntime(bundlePath: bundle), countsAsAccess: false)
+    #expect(await cache.sessionProject == "/tmp/A.logicx")
+    #expect(LogicProServer.sessionPath(from: result) == bundle.path)
 }

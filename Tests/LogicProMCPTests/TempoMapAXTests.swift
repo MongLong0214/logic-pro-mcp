@@ -849,47 +849,94 @@ struct TempoMapAXTests {
         #expect(fixture.staleDescriptionReads == 0)
     }
 
-    /// Every case of the enum is accepted by the guard that names it.
-    ///
-    /// This is the case that binds the two together. The guard compared against `enUS.rawValue`
-    /// and `koKR.rawValue` spelled out by hand, so adding a case to `MeasuredLocale` would have
-    /// changed what the type says and not what the product does. Driving each case through the
-    /// real entry point is what makes that a failure rather than a silent no-op: a new case with
-    /// no matching arm in the guard turns this red.
-    ///
-    /// Only `unmeasuredLocale` is the subject. Any OTHER refusal is this fixture's business, not
-    /// this case's, so it is allowed through.
-    @Test("every MeasuredLocale case is accepted by the guard that names it")
-    func everyMeasuredCaseIsAccepted() {
-        #expect(!MeasuredLocale.allCases.isEmpty, "an empty enum would make this assert nothing")
-        for locale in MeasuredLocale.allCases {
-            let fixture = TempoListFixture(tempo: 120)
-            do {
-                _ = try TempoMapAX.read(
-                    in: fixture.window,
-                    localeIdentifier: locale.rawValue,
-                    runtime: fixture.runtime()
-                )
-            } catch TempoMapAX.ReadRefusal.unmeasuredLocale(let refused) {
-                #expect(Bool(false),
-                        "\(refused) is a MeasuredLocale case and the guard refused it anyway")
-            } catch {
-                // a different refusal, which this case is not about
-            }
+    // Fixtures from Logic 13.0.1 Localizable.strings (Logic and MAToolKit), not live readings.
+    struct Language: Sendable {
+        let locale: String
+        let menu: [String]
+        let columns: [String]
+        let count: String
+        let value: String
+        let segment: String
+    }
+
+    @Test(arguments: [
+        Language(locale: "en-US", menu: ["Edit", "Tempo", "Show Tempo List"],
+                 columns: ["Position", "Tempo", "SMPTE Position"], count: "Number of Items",
+                 value: "1 Event", segment: "Segment %ld"),
+        Language(locale: "ko-KR", menu: ["편집", "템포", "템포 목록 보기"],
+                 columns: ["위치", "템포", "SMPTE 위치"], count: "항목 수",
+                 value: "1개의 이벤트", segment: "Segment %ld"),
+        Language(locale: "ja-JP", menu: ["編集", "テンポ", "テンポリストを表示"],
+                 columns: ["ポジション", "テンポ", "SMPTE位置"], count: "項目数",
+                 value: "1個のイベント", segment: "セグメント%ld"),
+        Language(locale: "de-DE", menu: ["Bearbeiten", "Tempo", "Tempoliste einblenden"],
+                 columns: ["Position", "Tempo", "SMPTE-Position"], count: "Anzahl der Objekte",
+                 value: "1 Event", segment: "Segment %ld"),
+        Language(locale: "es-ES", menu: ["Edición", "Tempo", "Mostrar lista de tempo"],
+                 columns: ["Posición", "Tempo", "Posición SMPTE"], count: "Número de ítems",
+                 value: "1 evento", segment: "Segmento %ld"),
+        Language(locale: "fr-FR", menu: ["Édition", "Tempo", "Afficher la liste du tempo"],
+                 columns: ["Position", "Tempo", "Position SMPTE"], count: "Nombre d’éléments",
+                 value: "1 évènement", segment: "Segment %ld"),
+        Language(locale: "it-IT", menu: ["Modifica", "Ritmo", "Mostra “Elenco ritmo”"],
+                 columns: ["Posizione", "Ritmo", "Posizione SMPTE"], count: "Numero di elementi",
+                 value: "1 evento", segment: "Segmento %ld"),
+        Language(locale: "pt-BR", menu: ["Editar", "Andamento", "Mostrar Lista de Andamentos"],
+                 columns: ["Posição", "Andamento", "Posição no SMPTE"], count: "Número de Itens",
+                 value: "1 evento", segment: "Segmento %ld"),
+        Language(locale: "zh-CN", menu: ["编辑", "速度", "显示速度列表"],
+                 columns: ["位置", "速度", "SMPTE 位置"], count: "项目数",
+                 value: "1 个事件", segment: "片段 %ld"),
+        Language(locale: "zh-TW", menu: ["編輯", "拍速", "顯示拍速列表"],
+                 columns: ["位置", "拍速", "SMPTE 位置"], count: "項目數量",
+                 value: "1 個事件", segment: "段落 %ld"),
+    ])
+    func localizedMapEditAndInverse(language: Language) throws {
+        for (label, title) in zip(AXLocalePolicy.showTempoListMenuPath, language.menu) {
+            #expect(label.matches(title))
+        }
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: language.value, digitMode: true,
+                                       columns: language.columns, countLabel: language.count, segmentFormat: language.segment)
+        fixture.showTempo(as: "120,0000")
+        let map = try TempoMapAX.readOpenTempoList(runtime: fixture.runtime(), localeIdentifier: language.locale)
+        #expect(map.reportedEventCount == 1)
+        let row = try #require(map.events.first)
+        #expect(row.position == "1 1 1 1 ")
+        #expect(row.smpte == "01:00:00:00.00")
+        #expect(row.tempo == 120)
+        let edit = TempoMapAX.Edit(path: "/tmp/Tempo.logicx", generation: "test", position: row.position,
+                                   events: map.events, bpm: 120.1, confirmed: true)
+        func apply(_ request: TempoMapAX.Edit) throws -> ChannelResult {
+            try TempoMapAX.apply(request, in: fixture.window, runtime: fixture.runtime(),
+                                 localeIdentifier: language.locale, clock: fixture.clock(), clean: { true })
+        }
+        let result = try apply(edit)
+        #expect(result.isSuccess)
+        #expect(fixture.currentTempo == 120.1)
+        struct Receipt: Decodable { let inverse: TempoMapAX.Edit }
+        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(result.message.utf8))
+        let restored = try apply(receipt.inverse)
+        #expect(restored.isSuccess)
+        #expect(fixture.currentTempo == 120)
+    }
+
+    @Test(arguments: ["unknown", "ja", "zh", "nl-NL"])
+    func unmeasuredLocaleRefuses(locale: String) {
+        let fixture = TempoListFixture(tempo: 120)
+        #expect(throws: TempoMapAX.ReadRefusal.unmeasuredLocale(locale)) {
+            _ = try TempoMapAX.read(in: fixture.window, localeIdentifier: locale, runtime: fixture.runtime())
         }
     }
 
-    @Test("a locale outside the measured English/Korean pair refuses by its identifier")
-    func unmeasuredLocaleRefuses() {
+    @Test("a digit label from another language cannot authorize a write")
+    func mismatchedSegmentRefuses() throws {
         let fixture = TempoListFixture(tempo: 120)
-
-        #expect(throws: TempoMapAX.ReadRefusal.unmeasuredLocale("ja-JP")) {
-            _ = try TempoMapAX.read(
-                in: fixture.window,
-                localeIdentifier: "ja-JP",
-                runtime: fixture.runtime()
-            )
-        }
+        let outcome = TempoMapAX.setExistingTempo(at: 0, to: 121, in: fixture.window,
+                                                  localeIdentifier: "ja-JP", clock: fixture.clock(), runtime: fixture.runtime())
+        let refused = try #require(refusal(from: outcome))
+        #expect(refused.failure == .tempoControlUnavailable)
+        #expect(refused.forward.attempts == 0)
+        #expect(fixture.unitActions.isEmpty)
     }
 
     @Test("a partial forward walk restores through the same fresh convergence loop")
@@ -962,6 +1009,39 @@ struct TempoMapAXTests {
                 runtime: fixture.runtime()
             )
         }
+    }
+
+    @Test func aReplacedRowIsTakenAgain() throws {
+        let fixture = TempoListFixture(tempo: 120, readFailureSite: .rowChildren)
+        fixture.replaceOnSecondPass = true
+        let snapshot = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        #expect(snapshot.events.first?.tempo == 120)
+        #expect(fixture.rowSamples == 3)
+    }
+
+    // #2074: set_tempo gave up on the open list when a second program had its rows replaced.
+    @Test func rowsReplacedUnderTheReadingDoNotEndSetTempo() throws {
+        let fixture = TempoListFixture(tempo: 110, readFailureSite: .rowChildren, digitMode: true)
+        fixture.replaceOnSecondPass = true
+        fixture.replacedSamples = [1, 2, 3, 5]
+        let list = try TempoMapAX.openOnlyEvent(runtime: fixture.runtime())
+        #expect(fixture.rowSamples == 4)
+        #expect(list.tempo() == 110)
+        #expect(fixture.rowSamples == 6)
+    }
+
+    @Test func rowsReplacedBeforeAWriteAreReadAgainAndNothingIsSentTwice() throws {
+        let fixture = TempoListFixture(tempo: 110, readFailureSite: .rowChildren, digitMode: true)
+        fixture.replaceOnSecondPass = true
+        fixture.replacedSamples = [3, 4, 6]
+        let events = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()).events
+        let edit = TempoMapAX.Edit(path: "/tmp/Tempo.logicx", generation: "test", position: events[0].position,
+                                   events: events, bpm: 111, confirmed: true)
+        let result = try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+                                          localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+        #expect(result.isSuccess)
+        #expect(fixture.currentTempo == 111)
+        #expect(fixture.unitActions.count == 1)
     }
 
     @Test("cell and count status failures stay visible to Tempo List write authority")
@@ -1459,7 +1539,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private let unreadableCompetingCountWitness: AXUIElement?
     private var steps: [Step]
     private var stepIndex = 0
-    private var generation = 0
+    fileprivate var generation = 0
     var loseAcknowledgement = false
     var dropControlsAfterStep = false
     var peerTimecodeDrift = false
@@ -1468,6 +1548,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private let segments: [Int]
     private var unitsSlider: AXUIElement?
     private var digits: [AXUIElement] = []
+    private let segmentFormat: String
     private let digitMode: Bool
     private(set) var unitActions: [String] = []
     private var activeTempoGroup: AXUIElement?
@@ -1475,6 +1556,11 @@ private final class TempoListFixture: @unchecked Sendable {
     private var activeRow: AXUIElement?
     private var staleTempoGroupIDs: Set<Int> = []
     private var axRowsReadFailures: [Int32]
+    var replaceOnSecondPass = false
+    var rowsAreGone = false
+    /// Which readings of the row's cells find the row replaced.
+    var replacedSamples: Set<Int> = [2]
+    var rowSamples = 0
     private let readFailureSite: ReadFailureSite?
     private var postWriteAXRowsReadFailures: [Int32]
     private let witnessPairs: [WitnessPair]
@@ -1539,8 +1625,12 @@ private final class TempoListFixture: @unchecked Sendable {
         targetDriftPhase: TargetDriftPhase? = nil,
         cancelAfterAcceptedWriteCount: Int? = nil,
         segments: [Int] = Array(0...6),
-        digitMode: Bool = false
+        digitMode: Bool = false,
+        columns: [String] = ["위치", "템포", "SMPTE 위치"],
+        countLabel: String = "항목 수",
+        segmentFormat: String = "Segment %ld"
     ) {
+        self.segmentFormat = segmentFormat
         self.digitMode = digitMode
         self.segments = segments
         self.currentTempo = tempo
@@ -1586,12 +1676,12 @@ private final class TempoListFixture: @unchecked Sendable {
             }
         }
         builder.setRole(table, kAXTableRole as String)
-        builder.setTempoTestHeader(table, base: 90_010, titles: ["위치", "템포", "SMPTE 위치"])
+        builder.setTempoTestHeader(table, base: 90_010, titles: columns)
         builder.setRole(countText, kAXStaticTextRole as String)
         if let competingCountWitness = self.unreadableCompetingCountWitness {
             builder.setRole(competingCountWitness, kAXStaticTextRole as String)
         }
-        builder.setAttribute(countText, kAXDescriptionAttribute as String, "항목 수")
+        builder.setAttribute(countText, kAXDescriptionAttribute as String, countLabel)
         builder.setAttribute(countText, kAXValueAttribute as String, reportedCountText)
         var windowChildren = [table, countText]
         if let competingTable = self.unreadableCompetingTable { windowChildren.append(competingTable) }
@@ -1640,29 +1730,32 @@ private final class TempoListFixture: @unchecked Sendable {
                         }
                     }
                     advancePendingRenderIfNeeded()
-                    prepareDuplicateForInventoryIfNeeded()
-                    prepareTargetDriftForInventoryIfNeeded()
-                    preparePeerDriftForInventoryIfNeeded()
+                    if duplicatePositionTempo != nil || peerTempo != nil || targetDriftPhase != nil {
+                        inventoryPassesObserved += 1
+                        inventoryPassesSinceLastAcceptedWrite += 1
+                        if let remaining = duplicateInventoryPassesRemaining, remaining > 0 {
+                            duplicateInventoryPassesRemaining = remaining - 1
+                        }
+                    }
                     if !witnessPairs.isEmpty {
                         let pair = witnessPairs[min(witnessPairIndex, witnessPairs.count - 1)]
+                        witnessPairIndex += 1
                         let rows = pair.rowVisible ? activeRow.map { [$0] } ?? [] : []
                         return .some(rows as NSArray)
                     }
                 }
                 if attribute == (kAXValueAttribute as String), CFEqual(element, countText), !witnessPairs.isEmpty {
                     let pair = witnessPairs[min(witnessPairIndex, witnessPairs.count - 1)]
-                    witnessPairIndex += 1
                     return .some(pair.reportedCountText as NSString)
                 }
                 if attribute == (kAXValueAttribute as String),
                    CFEqual(element, countText),
                    duplicatePositionTempo != nil || peerTempo != nil || targetDriftPhase != nil {
+                    // A pass begins with the count, so this is where something changes between two passes.
+                    prepareDuplicateForInventoryIfNeeded()
+                    prepareTargetDriftForInventoryIfNeeded()
+                    preparePeerDriftForInventoryIfNeeded()
                     let observedCount = duplicateVisible ? "2개의 이벤트" : reportedCountText
-                    inventoryPassesObserved += 1
-                    inventoryPassesSinceLastAcceptedWrite += 1
-                    if let remaining = duplicateInventoryPassesRemaining, remaining > 0 {
-                        duplicateInventoryPassesRemaining = remaining - 1
-                    }
                     return .some(observedCount as NSString)
                 }
                 guard attribute == (kAXDescriptionAttribute as String),
@@ -1722,6 +1815,11 @@ private final class TempoListFixture: @unchecked Sendable {
                 // having the recursive table census encounter the same synthetic fault first.
                 if CFEqual(element, table) { return .success([]) }
                 if shouldFailChildren(of: element, at: readFailureSite) {
+                    if replaceOnSecondPass {
+                        rowSamples += 1
+                        guard replacedSamples.contains(rowSamples) else { return nil }
+                        return .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                    }
                     return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
                 }
                 return nil
@@ -1811,7 +1909,7 @@ private final class TempoListFixture: @unchecked Sendable {
         let controls = available.enumerated().map { offset, segment in
             let slider = builder.element(901_000 + generation * 10 + offset)
             builder.setRole(slider, kAXSliderRole as String)
-            builder.setAttribute(slider, kAXDescriptionAttribute as String, "Segment \(segment)")
+            builder.setAttribute(slider, kAXDescriptionAttribute as String, segmentFormat.replacingOccurrences(of: "%ld", with: String(segment)))
             return slider
         }
         digits = controls
@@ -2323,8 +2421,8 @@ extension TempoMapAXTests {
         #expect(fixture.unitActions.isEmpty)
     }
 
-    @Test(arguments: ["replacement", "deadline", "distance", "admission"])
-    func noDispatchOnChangedSliderOrBudgetRefusal(mode: String) throws {
+    @Test(arguments: ["deadline", "distance", "admission"])
+    func noDispatchOnBudgetRefusal(mode: String) throws {
         let fixture = TempoListFixture(tempo: 120)
         let base = try request(fixture)
         let edit = TempoMapAX.Edit(path: base.path, generation: base.generation, position: base.position,
@@ -2336,7 +2434,6 @@ extension TempoMapAXTests {
                 localeIdentifier: "ko-KR", clock: fixture.clock(), clean: {
                     checks += 1
                     if checks == 2 {
-                        if mode == "replacement" { fixture.renderCurrentRow() }
                         if mode == "deadline" { fixture.clock().sleep(3_000_001) }
                     }
                     return true
@@ -2347,6 +2444,22 @@ extension TempoMapAXTests {
         let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
         #expect(!bodyWriteAttempted)
         #expect(fixture.unitActions.isEmpty)
+    }
+
+    /// The row is another element and shows the same event: it is written once, on its new slider (#2074).
+    @Test func aRowReplacedUnderThePermissionIsWrittenOnItsNewSlider() throws {
+        let fixture = TempoListFixture(tempo: 120)
+        let base = try request(fixture)
+        var checks = 0
+        let result = try TempoMapAX.apply(base, in: fixture.window, runtime: fixture.runtime(),
+            localeIdentifier: "ko-KR", clock: fixture.clock(), clean: {
+                checks += 1
+                if checks == 2 { fixture.renderCurrentRow() }
+                return true
+            })
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(fixture.unitActions.count == 1)
+        #expect(fixture.currentTempo == 119)
     }
 
     @Test func independentMapMustMatchTheReceipt() throws {
@@ -2388,5 +2501,138 @@ extension TempoMapAXTests {
         #expect(fixture.currentTempo == 990)
         for inverse in inverses.reversed() { _ = try apply(inverse) }
         #expect(try request(fixture).events == original.events)
+    }
+}
+
+/// How Logic can treat the row elements of the open list (#2074).
+enum RowLife: CaseIterable {
+    /// Any read of something outside the rows makes them invalid.
+    case diesAtAnyOtherRead
+    /// Every AXRows gives new rows, the ones before are invalid.
+    case diesAtTheNextRows
+    /// The rows are there and never give their cells.
+    case neverGivesCells
+}
+
+private extension TempoListFixture {
+    /// `runtime()`, with rows that live as `life` says. `cells`: whether the table answers by column and row.
+    func runtime(_ life: RowLife, cells: Bool = true) -> AXLogicProElements.Runtime {
+        let base = runtime()
+        let ax = base.ax
+        let invalid = AXHelpers.AXStatusError(raw: AXError.invalidUIElement.rawValue)
+        @Sendable func number(_ element: AXUIElement) -> Int {
+            var pid: pid_t = 0
+            return AXUIElementGetPid(element, &pid) == .success ? Int(pid) - 1000 : -1
+        }
+        /// Which rendering of the rows an element belongs to; nil outside the rows.
+        @Sendable func rendering(_ element: AXUIElement) -> Int? {
+            let id = number(element)
+            for start in [91_000, 191_000, 291_000] where (start..<start + 9_000).contains(id) { return (id - start) / 10 }
+            return id >= 901_000 ? (id - 901_000) / 10 - 1 : nil
+        }
+        @Sendable func read<T>(_ element: AXUIElement, _ name: String, _ body: () -> Result<T, AXHelpers.AXStatusError>)
+            -> Result<T, AXHelpers.AXStatusError> {
+            if let own = rendering(element) {
+                if own != generation - 1 || rowsAreGone { return .failure(invalid) }
+                if life == .neverGivesCells, name == kAXChildrenAttribute as String, number(element) % 10 == 0, number(element) < 900_000 { return .failure(invalid) }
+                return body()
+            }
+            if name == "AXRows" {
+                if life != .neverGivesCells { renderCurrentRow() }
+                rowsAreGone = false
+            } else if life == .diesAtAnyOtherRead {
+                rowsAreGone = true
+            }
+            return body()
+        }
+        return AXLogicProElements.Runtime(
+            logicProPID: base.logicProPID,
+            ax: AXHelpers.Runtime(
+                axApp: ax.axApp,
+                attributeValue: { element, name in
+                    (try? read(element, name) { .success(ax.attributeValue(element, name)) }.get()) ?? nil
+                },
+                setAttributeValue: ax.setAttributeValue,
+                children: { element in
+                    (try? read(element, kAXChildrenAttribute as String) { AXHelpers.childrenResult(element, runtime: ax) }.get()) ?? []
+                },
+                performAction: ax.performAction,
+                childCount: ax.childCount,
+                childrenResult: { element in
+                    read(element, kAXChildrenAttribute as String) { AXHelpers.childrenResult(element, runtime: ax) }
+                },
+                attributeValueResult: { element, name in
+                    read(element, name) { ax.attributeValueResult!(element, name) }
+                },
+                performActionResult: { [self] element, action in
+                    if let own = rendering(element), own != generation - 1 || rowsAreGone { return .failure(invalid) }
+                    return ax.performActionResult!(element, action)
+                },
+                tableCell: { [self] _, column, row in
+                    guard cells, life == .neverGivesCells else { return .success(nil) }
+                    return .success(builder.element(91_000 + (generation - 1) * 10 + (row == 0 ? 0 : 200_000) + 1 + column))
+                }
+            ),
+            executeAppleScript: base.executeAppleScript
+        )
+    }
+}
+
+@Suite struct TempoListRowLifeTests {
+    @Test(arguments: RowLife.allCases)
+    func theListIsRead(life: RowLife) throws {
+        let fixture = TempoListFixture(tempo: 110, reportedCountText: "2개의 이벤트", peerTempo: 115, digitMode: true)
+        let read = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime(life))
+        #expect(read.events.map(\.tempo) == [110, 115])
+    }
+
+    @Test(arguments: RowLife.allCases)
+    func setTempoFindsTheEventAndItsDigits(life: RowLife) throws {
+        let fixture = TempoListFixture(tempo: 110, digitMode: true)
+        let runtime = fixture.runtime(life)
+        let list = try TempoMapAX.openOnlyEvent(runtime: runtime)
+        #expect(list.tempo() == 110)
+        let tenth = try #require(list.decimal(1))
+        #expect(tenth.tempo == 110)
+        guard case .success = AXHelpers.performActionResult(tenth.element, kAXIncrementAction as String, runtime: runtime.ax) else {
+            Issue.record("the digit was gone when it was moved")
+            return
+        }
+        #expect(list.tempo() == 110.1)
+    }
+
+    @Test(arguments: RowLife.allCases)
+    func anEventIsWrittenAndWrittenBack(life: RowLife) throws {
+        let fixture = TempoListFixture(tempo: 110, reportedCountText: "2개의 이벤트", peerTempo: 115, digitMode: true)
+        let runtime = fixture.runtime(life)
+        for (bpm, steps) in [(111.1, 2), (110.0, 4)] {
+            let events = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: runtime).events
+            let edit = TempoMapAX.Edit(path: "/tmp/Tempo.logicx", generation: "test", position: events[0].position,
+                                       events: events, bpm: bpm, confirmed: true)
+            let result = try TempoMapAX.apply(edit, in: fixture.window, runtime: runtime, localeIdentifier: "ko-KR",
+                                              clock: fixture.clock(), clean: { true })
+            #expect(result.isSuccess, "\(result.message)")
+            #expect(fixture.currentTempo == bpm)
+            #expect(fixture.unitActions.count == steps)
+        }
+    }
+
+    /// Any failed reading of the open list is repeated on that list, not only one that lost its rows.
+    @Test func anOpenListStillBeingBuiltIsReadAgain() throws {
+        let fixture = TempoListFixture(tempo: 110, axRowsReadFailures: [AXError.cannotComplete.rawValue, AXError.failure.rawValue],
+                                       digitMode: true)
+        #expect(try TempoMapAX.openOnlyEvent(runtime: fixture.runtime()).tempo() == 110)
+    }
+
+    @Test func aListWithoutAnyWayToItsCellsIsRefusedByName() throws {
+        let fixture = TempoListFixture(tempo: 110, digitMode: true)
+        let runtime = fixture.runtime(.neverGivesCells, cells: false)
+        #expect {
+            _ = try TempoMapAX.openOnlyEvent(runtime: runtime)
+        } throws: { "\($0)".hasPrefix("Logic replaced the rows of the Tempo List each time they were read") }
+        #expect {
+            _ = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: runtime)
+        } throws: { "\($0)".hasPrefix("Logic replaced the rows of the Tempo List each time they were read") }
+        #expect(fixture.unitActions.isEmpty)
     }
 }

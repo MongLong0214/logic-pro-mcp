@@ -314,7 +314,6 @@ private func makeBankingChannel(
         ("write", .automationWrite),
         ("touch", .automationTouch),
         ("latch", .automationLatch),
-        ("trim", .automationTrim),
     ]
 
     for (mode, function) in automationModes {
@@ -707,8 +706,6 @@ private actor AutomationTargetSurface: MCUTransportProtocol {
             setSelectedMode(.read)
         case .automationWrite:
             setSelectedMode(.write)
-        case .automationTrim:
-            setSelectedMode(.trim)
         case .automationTouch:
             setSelectedMode(.touch)
         case .automationLatch:

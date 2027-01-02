@@ -759,16 +759,22 @@ struct ControlSelectionTests {
         #expect(body["mixer_selected_after"] as? [Int] == [0])
     }
 
-    @Test(arguments: [Shape.both, .outside])
-    func automationAuditsOnlyExposedPeers(shape: Shape) async throws {
+    @Test(arguments: [Shape.both, .outside], [true, false])
+    func automationAuditsOnlyExposedPeers(shape: Shape, drawn: Bool) async throws {
         let f = fixture(shape)
         let groups = f.strips.indices.map { i -> AXUIElement in
             let group = f.b.element(1_602_100 + i)
             f.b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
             f.b.setAttribute(group, kAXDescriptionAttribute as String, "Read, automation enabled")
+            let box = f.b.element(1_602_200 + i)
+            f.b.setAttribute(box, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            f.b.setAttribute(box, kAXValueAttribute as String, NSNumber(value: 1))
+            f.b.setChildren(group, [box])
             f.b.setChildren(f.strips[i], [f.b.element(1_600_400 + i), group])
+            f.b.setFrame(group, x: 20 + CGFloat(i) * 80, y: drawn ? 500 : 300, width: 66, height: 22)
             return group
         }
+        f.b.setFrame(f.mixer!, x: 0, y: 400, width: 400, height: 300)
         let answer = await ControlSelection.protect(.automation, params: ["index": "0"], runtime: f.runtime) {
             f.b.setAttribute(groups[1], kAXDescriptionAttribute as String, "Touch, automation enabled")
             return .success(HonestContract.encodeStateA(extras: ["verified": true]))
@@ -785,7 +791,9 @@ struct ControlSelectionTests {
             let held = body["verified"] as? Bool == false
             #expect(held)
         }
-        #expect(body["changed_peers"] as? [String] == ["Bass"])
+        // #2076: a peer out of view keeps its old text, so it counts as unread and never as unchanged.
+        #expect(body["changed_peers"] as? [String] == (drawn ? ["Bass"] : []))
+        #expect(body["unreadable_peers"] as? [String] == (drawn ? [] : ["Bass", "Keys", "Pad"]))
     }
 }
 

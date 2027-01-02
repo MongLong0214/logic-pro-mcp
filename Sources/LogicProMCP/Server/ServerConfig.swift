@@ -5,8 +5,10 @@ import Foundation
 struct ServerConfig: Sendable {
     // MARK: - Server Identity
     static let serverName = "logic-pro-mcp"
-    static let serverVersion = "3.24.0"
-    static let versionMarker = "LOGIC_PRO_MCP_VERSION=\(serverVersion)"
+    static let serverVersion = "3.25.0"
+    /// One whole literal: the doctor reads the version of a server on the disk out of the file's strings, and an
+    /// interpolated text is not among them.
+    static let versionMarker = "LOGIC_PRO_MCP_VERSION=3.25.0"
 
     // MARK: - MIDI
     // NOTE: source name uses *-Internal suffix for consistency with KeyCmd/Scripter/MCU

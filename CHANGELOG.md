@@ -8,7 +8,126 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.24.0 source candidate.
+- No caller-facing changes have landed after the v3.25.0 source candidate.
+
+---
+
+## [3.25.0] — 2027-01-03
+
+Verified on: Logic Pro 13.0.1 (7801.111.1), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
+Not verified: Logic Pro 12.x and earlier; Logic Pro Creator Studio and macOS 27 beyond the runs of outside testers that are named below.
+
+### Tracks and sessions
+
+- `apply_session_repair` works without a setting. The approval of a plan stays as it is; `LOGIC_MCP_ADR004_MUTATION_SAGA=0` switches it off (#971).
+- `organize_plan` with `capture_current: true` inspects the open project itself, so a session is organized with two calls instead of three. A plan can be used for ten minutes; it was one (#1688).
+- The preview lists only what changes and says why a track is left alone. `exclude` keeps tracks out, `group_colors` and `group_order` choose colors and order, and a rename that would create a duplicate name is refused (#1688).
+- Sessions with folders, Aux tracks and tracks of unknown kind are organized in the open project. Existing folders and their members stay as they are (#1688).
+- A plan with a single name change works on Logic Pro 13.0.1 (#1688).
+- A plan that is cancelled or fails puts names, colors and order back, in the saved file too. The answer says whether to repeat the same call or to inspect again (#971, #1688).
+- Sessions of 60 tracks: names, colors, order and folders (#1688).
+- The classification knows Chinese, Japanese and Korean words and more of Logic's own instruments, and says what it relied on (#1688).
+- Track colors are read while folders are folded, and several tracks get their colors in one call with one save (#970).
+- `tracks.stack` moves tracks (`move`), names a new folder, and tells tracks of the same name apart (#969).
+- `tracks.stack add` and `remove` change the members of a folder that is there (#969).
+- A summing folder can be made in a session wider than the Mixer window (#969).
+- `select` by name takes the track whose name is exactly the same before one that only contains it (#2056).
+- New tracks: the answer says whether the kind of the track was read. `create_drummer` chooses Drummer in Logic's sheet, not the player used last (#2056).
+- Moving or adding to a folder brings its name, color, level, mute and solo back (#969).
+- A track name field in which nothing was typed no longer stops a reading, and a refusal says what has the keyboard focus. Reported by @Dustking333 (#2069).
+- An empty search field in Logic's Browser no longer stops reading, selecting and renaming tracks. Logic puts the keyboard focus there when a project opens with the Browser. With text in the field they are refused as before (#2069).
+- `set_instrument` finds and confirms patches in Simplified and Traditional Chinese Logic, which shows nearly every patch under a translated name (#1697).
+
+### Mixer and routing
+
+- An Aux can be made in a session wider than the Mixer window (#967).
+- The mode of one of two equal Sends is confirmed; an unconfirmed Send change names the step that stopped it (#2046).
+- Main output (Stereo Out): `strip: "stereo_out"` or its `target_ref` for reading and changing plug-ins there. By @Adopo (#2038). The reference form also ran on Logic Pro 13.0 in French on macOS 27.0 (6 of 6, test by @Adopo).
+- `insert_plugin`, `remove_plugin` and `get_inventory` count a software instrument track's inserts from the one below its instrument slot, with the Mixer's EQ and MIDI Effects rows shown or hidden and the instrument slot loaded or empty. In 3.24.0 a loaded instrument was taken for the plug-in in slot 0 while that row was hidden, a strip with an empty instrument slot was refused while it was shown, and in French the empty instrument slot beside a new plug-in was counted as an insert above it, so Logic's slot 0 read as slot 1. Reported by @moTools-audio (#2048).
+- `remove_aux_bus_verified` takes back an Aux beside software instrument tracks without an instrument while all Mixer rows are shown; 3.24.0 refused with `side_chain_unread`, and `ensure_aux_bus_verified` answered State B with `unreadable_peers`. Reported by @moTools-audio (#2048).
+- `remove_aux_bus_verified` takes back the first Aux after a second one was made and taken back. Logic draws the first Aux anew when another strip is made, and it is accepted when its name, input, output and controls read as in the receipt and no other strip has its name or input. While the second Aux stands, the first is still refused untouched (the strips differ from its receipt). Reported by @moTools-audio (#2048).
+- `set_side_chain_verified` takes a bus that a strip feeds, listed in Logic's menu as `Bus 1 ← Keys`, and `get_side_chain_verified` reads it back as that bus. Both refused it with `element_not_found` while `offered` listed it. Reported by @moTools-audio (#2048).
+- `set_automation` finds the mode menu on macOS 27.3, where the menu's window is larger than the menu. The same rule applies to the output, send and input menus. Ran on macOS 26.3 here, and on macOS 27.3.1 in French with Logic Pro Creator Studio 13.0.1: touch 7 of 7, latch 12 of 12. Reported and tested by @moTools-audio (#2048).
+- `set_automation` no longer reports a wrong mode when the strip's automation control is out of the Mixer's view, above its edge or scrolled to the side: there it reads the mode from the menu's check mark. Until now `read` could answer success while the track was in Touch. Reported by @Adopo (#2076).
+- `set_automation` verifies Write where the strip and its menu use different words, as in French on Logic Pro Creator Studio. It switches a track's automation on again when it was off, where it used to answer that the track was already in Read, and the answer says `automation_enabled`. It works with another app in front and leaves no menu open. Reported by @moTools-audio (#2048).
+- `set_automation` refuses `trim`. In Logic it is a switch over Touch, Latch and Write, not a mode; until now the command turned it on and reported an unconfirmed change (#2048).
+
+### Regions and MIDI
+
+- `logic_edit quantize` works with tracks or regions outside the window and with several regions at once (#2059).
+- Paste, duplicate, split and join are checked for the right place (#2059).
+- Cancelling `play_sequence` ends the notes that sound and answers `cancelled` (#2057).
+- When one of two servers ends, the other takes over the MIDI ports without a restart (#2057).
+- `offline_edit` with the field `notes` was checked on a region of 1,000 notes: move, length, quantize and delete, and one change of 336 notes at once. Every file Logic saved afterwards held exactly the expected notes (#303).
+- Volume automation points set, changed and deleted with `offline_edit` were also checked in German, with the sound of the fade (#884).
+
+### Tempo, Flex and plug-ins
+
+- `set_param_verified` writes the Compressor `ratio` as Logic shows it (`unit: ":1"`), without the OSC control surface too. Until now only that surface wrote it. By @Adopo (#2076).
+- The same for the Compressor `attack` and `release` (`"ms"`), `makeup` (`"dB"`) and `knee` (`"none"`). By @Adopo (#2077). Both also ran on Logic Pro 13.0 in French on macOS 27.0, without the OSC surface: 20 of 20 writes read back, 5 of 5 values between two steps refused (test by @Adopo).
+- `project.tempo_mode` reads and changes Keep, Adapt and Automatic (#304).
+- `edit.region_tempo` reads and changes Flex and Smart Tempo of the selected audio region. Manual flex markers are deleted only with `delete_flex_markers: true` (#304).
+- The Tempo List is read and its events are edited in all ten languages (#304).
+- `set_tempo` and `set_tempo_event` work while Logic replaces the rows of the open Tempo List. Reported by @Dustking333 (#2074), who also ran `set_tempo` on macOS 27.3.1 in Japanese: 110 to 111 BPM and back, each read back.
+- An open Flex Pitch editor is recognised in all ten languages (#1028).
+- iZotope Vinyl (Input Gain) and Trash (Global Mix) can be set, checked and undone, each for the one build that was measured (#306).
+- The Channel EQ commands and the plug-in parameter commands find the parameters in Simplified and Traditional Chinese Logic, which writes a full-width colon after their names (#1697, #1028).
+- NI Raum, iZotope Vinyl and iZotope Trash can be set in French Logic, which puts a space before the colon of a parameter name. Until now their value came back empty and a change was refused (#306, #1697).
+- The other Flex Pitch edits of a closed project are proved by sound: gain, move, start, end, vibrato, drift, split and join (#305).
+- Moving or resizing a note leaves its neighbours in place (#305).
+- Plug-ins with more than 128 parameters are read, compared, changed and undone to the end. When the reading stops before it, the answer says so and why. Reported by @Dustking333 (#2066), who read all 495 parameters of Nectar 4 with it on macOS 27.3.1.
+- Plug-ins whose long name Logic shortens in the Mixer, such as Guitar Rig 7 FX, can be read, changed and undone with the parameter commands. Until now they were refused with `surface_not_applicable` (#2066).
+
+### Reading and notices
+
+- A reference that the server never gave out, for instance with one character copied wrong, is told from an expired one: the hint says so and what to compare. Prompted by a report of @Dustking333 (#2080).
+- `inspect_session` and `get_regions` find the tracks while the Mixer is shown, also when Logic replaces parts of its window during the reading. When the Mixer is so high that no track is visible, Logic publishes no track list: both then say so and how to change it, and `inspect_session` still names tracks it has read before. Reported by @Dustking333 (#2075), whose run on macOS 27.3.1 in Japanese read all 5 tracks and the region with the Mixer shown; also ran on Logic Pro 13.0 in French on macOS 27.0 (test by @Adopo).
+- A value that was not read is left out instead of showing a default. A failed region reading is told apart from a track without regions (#2053).
+- Unsaved changes and faders moved by hand show up in the next reading (#2053).
+- A notice for a subscriber means a change; a resource that cannot notify refuses the subscription; an idle server slows down although something is subscribed (#2054).
+
+### Projects
+
+- `export_run` with `stem` works. In 3.24.0 it ended in under a second with `new_folder_unavailable`, exported nothing and left Logic's New Folder sheet open: macOS answers the press on New Folder with an error in the panel's first second and opens the sheet anyway. It now goes by the sheet, finds the new folder also when the panel lists its files, and takes the stems when Logic removed a working file beside them (#2048).
+- A stem export that fails after it opened the New Folder sheet closes that sheet and then its panel; a sheet or window it did not open stays open, and the answer names it (#2048).
+- `bounce` says whether the metronome is on, because the click is recorded into the file (#2046).
+- A sheet that covers Logic is named with its question and its buttons in refusals (#304).
+- `bounce` with range "project" gives the whole project, up to its end marker, also when a region or a Flex note is selected. Until now only the selection was in the file. If the range cannot be set, it refuses before the bounce. Also ran on Logic Pro 13.0 in French on macOS 27.0: 256 s instead of 4 s with a region selected (test by @Adopo, #2076).
+
+### Server and doctor
+
+- The server starts reading Logic, opening ports and holding Logic only on the first use. A client that never uses it costs nothing and blocks nobody.
+- `logic_system doctor` diagnoses from the client that has the problem, and names one cause and one next step (#2052). An idle server is not reported as an old copy.
+- The doctor no longer says that all is well while another app is in front of Logic (#2048).
+- When macOS reports Accessibility as granted but Logic's controls give no answer, the doctor names that as the cause. On macOS 27.3 and later it then names the setting that helped one user on 27.3.1: Logic Pro under System & App Protection Override set to Always for the app that starts the server. We have no Mac with 27.3 to repeat this. Reported by @technicalman19 (#2048).
+- `logic_system permissions {request: true}` asks macOS for the Automation permission from inside the server, only when it is missing, and says what macOS answered. We have not seen macOS's question itself come up; the permission was present on our Mac (#2051).
+- `logic_system help` lists every command with all its parameters and says where `confirmed: true` is needed. The tool descriptions name these commands too. Reported by @Dustking333 (#2073).
+- A Dock that hides itself no longer stops the server's clicks while it shows.
+- A command for the control bar that comes right after another one is no longer refused with `readback_unavailable` while Logic draws the bar anew, such as `toggle_count_in` after `toggle_metronome`.
+- `setup_control_surface` can be called again for a surface that is already set up, waits for a busy Logic, and chooses a port again that Logic took back after the installation. Until now it could answer success while the output port was off. Checked in all ten languages (#2040).
+
+### Verifying a download
+
+- Every row of the command table passed in each of the ten languages of Logic Pro, on the published file (#1697, #1028).
+- GitHub attests every file of a release before it becomes public, outside the release page. `gh attestation verify` shows which workflow, tag and commit a file came from; the README says how (#816).
+- `docs/qualification/SCOPE.md` says what the release check covers and what it does not (#284).
+- The numbers of tools, resources and commands in `server.json` and on the website come from the server's own listing (#2062).
+
+### Known limits
+
+- The song tools cannot make a summing stack on Logic Pro 13.0.1. Only songs built from audio alone need one. The correction of single notes ran on a made band in Korean, English and German and on a real song in Korean only (#1757).
+- `remove_aux_bus_verified` refuses the first of two new Aux tracks, untouched, while the second one stands (#2048).
+- macOS 27.3.1 and Logic Pro Creator Studio 13.0.1 were run by outside testers, not by us. On that system Logic's export window is readable only for an app that may control all apps, not Logic Pro alone (#2048).
+- In a project with four factory patches `remove_aux_bus_verified` was refused with `window_open_failed`, and two plug-in windows stayed open (reported by @moTools-audio, cause not known, #2048).
+- In Italian, Portuguese and Traditional Chinese, which publish no help texts, plug-in and Aux commands refuse a software instrument strip while the Mixer hides the EQ row, the Group row, or both the MIDI Effects and the Input/Instrument row (#2048).
+- The interface map (`docs/ui-flows.json`) names 275 ways to reach a control of Logic. On Logic Pro 13.0.1, in English and in Korean, 68 of them were measured and work, 3 were measured and do not work, and 204 are not measured yet, each with its reason (#1921).
+- Logic does not renew the text of an output slot that is out of the Mixer's view. If an output is changed while its slot is hidden, `inspect_session` can still show the old one until the Mixer is raised (#2076).
+
+### For contributors
+
+- Single notes of a song are corrected in the project (pitch, length, velocity, instrument, a moved kick with its ducking), and the rest stays as it was. Proved by sound in Korean, English and German, and on a real song in Korean (#1757).
+- The song scripts bind generated Sampler instruments in a copy of an existing Logic project and check it after a restart of Logic, and they bounce a project in full: the mix, every part, the mix without each part, and silence. Two complete sets of bounces were identical, sample for sample, for instruments without chance. Checked in Korean, English and French (#1754, #1755).
+- One line that Swift 6.4 refused is written differently. We build with Swift 6.2 and have not tried 6.4 ourselves. Reported by @moTools-audio (#2048).
 
 ---
 

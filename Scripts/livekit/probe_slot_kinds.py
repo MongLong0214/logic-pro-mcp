@@ -34,7 +34,7 @@ ANCHORS = {name: words(key) for name, key in re.findall(
     r"static let (\w+) = AXLocalePolicy\.(\w+)", SWIFT.split("enum Anchor {")[1].split("}")[0])}
 HELP = [(words(key), kind) for key, kind in re.findall(
     r"AXLocalePolicy\.(\w+)\.containsAny\(in: text\) \{ return \.(\w+)", SWIFT)]
-if len(HELP) != 6 or len(ANCHORS) != 12:
+if len(HELP) != 6 or len(ANCHORS) != 14:
     raise RuntimeError("review the Swift classifier before probing")
 
 
@@ -79,6 +79,9 @@ def ordered_slots(rows):
 
     def endpoint(i):
         return at(i) and norm(rows[i].get("Description")) and not anchor(i)
+
+    def empty_instrument(i):
+        return at(i, "instrument") or at(i, "instrumentShort")
 
     starts = [j for j in range(n) if at(j, "group", "AXPopUpButton")]
     if len(starts) != 1:
@@ -135,18 +138,26 @@ def ordered_slots(rows):
         if not at(i+1, role="AXGroup"):
             return None
         i += 2
-    if routed and at(i, role="AXGroup"):
-        i += 1
-        if not at(i, "midi"):
-            return None
-        kinds[i] = "midiEffect"
-        i += 1
-    else:
-        if not at(i, "mode") or not (endpoint(i+1) if routed else at(i+1, "mastering")):
+    if at(i, "mode"):
+        if not (endpoint(i+1) if routed else at(i+1, "mastering")):
             return None
         if routed:
             kinds[i+1] = "input"
         i += 2
+    else:
+        # A software instrument's strip: see byPosition.
+        if not routed:
+            return None
+        if at(i, role="AXGroup") and empty_instrument(i+1):
+            i += 1
+        drawn = at(i, role="AXGroup") or empty_instrument(i)
+        if drawn:
+            i += 1
+        if at(i, "midi"):
+            kinds[i] = "midiEffect"
+            i += 1
+        elif not drawn:
+            return None
     return kinds if i == eq[0] else None
 
 
@@ -255,7 +266,7 @@ def check(directory):
     require(positional(knobless) is None, "unpaired send")
     require(positional(audio[:i] + audio[i+2:]) is None, "hidden output and sends")
     require(positional(audio[:i] + [audio[i+1], audio[i]] + audio[i+2:]) is None, "wrong order")
-    for k, anchor in [(7, "bounce"), (8, "dim"), (4, "midi")]:
+    for k, anchor in [(7, "bounce"), (8, "dim"), (4, "eq")]:
         require(positional([r for r in baseline[k] if norm(r.get("Description")) not in ANCHORS[anchor]]) is None,
                 f"missing {anchor}")
     # recinsp.log (bin24), 17.28, 21.61 and 23.43 seconds.
@@ -270,6 +281,22 @@ def check(directory):
                 changed = snapshot.copy()
                 changed[j] = dict(row, Description="indicatore libreria extra, Piano")
                 require(positional(changed) is None, f"unknown button at {j}")
+    # probe_2048_strips.py, 13.0.1: a software instrument's strip, its instrument loaded or empty, the MIDI
+    # Effects or Instrument row hidden, without and with a Compressor.
+    english, italian = (json.loads((ROOT / f"Tests/Fixtures/AX/logic-13-instrument-{locale}.json").read_text())
+                        for locale in ("en-US", "it-IT"))
+    strips = {case: [dict(zip(("Role", "Description", "Help"), r)) for r in rows] for case, rows in english.items()}
+    require(len(strips) == 10 and len(italian) == 5, "missing instrument strips")
+    if compare("instrument strips", list(strips.values())) != (0, 0):
+        return 1
+    unnamed = [dict(r, Description="Input 1") if r["Description"] == "Instrument" else r
+               for r in strips["empty-hidden before"]]
+    require(positional(unnamed) is None, "input without a channel mode")
+    hidden = [r for r in strips["loaded-norow before"] if r["Description"] != "MIDI plug-in"]
+    require(positional(hidden) is None, "neither instrument nor MIDI Effects row")
+    for case, rows in italian.items():
+        require(positional([dict(zip(("Role", "Description"), r)) for r in rows])
+                == [truth(r) for r in strips[case]], f"Italian {case}")
     return int(compare("occupied (synthetic)", occupied) != (0, 0))
 
 

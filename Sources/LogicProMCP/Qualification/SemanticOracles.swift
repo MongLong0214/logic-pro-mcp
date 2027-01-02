@@ -82,6 +82,7 @@ enum OracleConstraint: Codable, Sendable, Equatable {
     case nonEmptyArray(key: String)
     /// Field must be present with the given JSON type.
     case typedField(key: String, type: JSONType)
+    case optionalTypedField(key: String, type: JSONType)
     /// Field must be one exact public `OutputAssignment` tagged-union object:
     /// bus 1...256, two ascending physical ports, or a fieldless named output.
     /// Missing members, fractional numbers, extra members and unknown kinds
@@ -210,6 +211,7 @@ enum OracleConstraint: Codable, Sendable, Equatable {
              .enumMember(let key, _),
              .nonEmptyArray(let key),
              .typedField(let key, _),
+             .optionalTypedField(let key, _),
              .outputAssignment(let key),
              .lengthPrefixedEntryCountEquals(let key, _, _),
              .arrayCountEquals(let key, _, _),
@@ -258,7 +260,7 @@ enum OracleConstraint: Codable, Sendable, Equatable {
             }
         case let .arrayElements(_, constraints):
             return constraints.contains { $0.isValueConstraint }
-        case .nonEmptyArray, .typedField, .emptyArray:
+        case .nonEmptyArray, .typedField, .optionalTypedField, .emptyArray:
             return false
         }
     }
@@ -290,6 +292,9 @@ enum OracleConstraint: Codable, Sendable, Equatable {
         case .nonEmptyArray(let key):
             guard let array = JSONPath.resolve(root, keyPath: key) as? [Any] else { return false }
             return !array.isEmpty
+        case .optionalTypedField(let key, let type):
+            guard let value = JSONPath.resolve(root, keyPath: key) else { return true }
+            return JSONInspector.type(of: value) == type
         case .typedField(let key, let type):
             guard let value = JSONPath.resolve(root, keyPath: key) else { return false }
             return JSONInspector.type(of: value) == type

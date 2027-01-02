@@ -183,6 +183,53 @@ private struct RenameFailingExecutor: SagaStepExecutor {
 
 @Suite("Production saga execution", .serialized)
 struct SagaExecutionTests {
+    @Test(arguments: ["running", "finished", "cancelled", "residual", "refused", "expired", "timeout"])
+    func canonicalRunAdviceSurvivesReplay(_ kind: String) throws {
+        let step = SagaStep(operationID: .tracksRename, targetRef: nil, params: ["name": .string("Voice")],
+            expectedInverse: .init(operationID: .tracksRename, valueParameter: "name"))
+        let plan = SagaPlan(steps: [step, step], idempotencyKey: "run", canonicalPlanID: "p",
+                            canonicalDigest: "d", canonicalStepIDs: ["a", "b"])
+        let state: SagaState
+        switch kind {
+        case "cancelled": state = .cancelled
+        case "residual": state = .partiallyCompensated
+        case "finished": state = .completed
+        default: state = .running
+        }
+        let record = CompensationJournalRecord(stepIndex: 0, beforeState: nil, writeBoundaryCrossed: true,
+            verificationEvidence: .init(disposition: .applied, readback: nil))
+        let outcome = SagaOutcome(idempotencyKey: "run", state: state, complete: state == .completed,
+            journal: [record], stateHistory: [state], preflightIssues: [])
+        let stored: SagaJournal.StoredOutcome
+        switch kind {
+        case "refused":
+            stored = SagaWire.storedOutcome(from: toolStateCResult(.staleTargetReference), finalDisposition: .refusedBeforeWrite)
+        case "timeout":
+            stored = SagaWire.sagaWedgeTimeout(idempotencyKey: "run", seconds: 1, gateReclaimAfterSec: 1,
+                                              finalDisposition: .stoppedWithResiduals)
+        default: stored = SagaWire.storedOutcome(plan: plan, outcome: outcome, deadlineExpired: kind == "expired")
+        }
+        for answer in [stored, SagaWire.duplicateOutcome(stored)] {
+            let body = try #require(sharedJSONObject(answer.body))
+            if kind == "refused" {
+                let attempted = try #require(body["write_attempted"] as? Bool)
+                #expect(!attempted)
+            }
+            let safe = try #require(body["safe_to_retry"] as? Bool)
+            do {
+                let held = safe == (kind == "running")
+                #expect(held)
+            }
+            do {
+                let held = (body["final_disposition"] == nil) == (kind == "running")
+                #expect(held)
+            }
+            #expect(body["run"] as? String == (safe ? "in_progress" : (kind == "finished" ? "finished" : "stopped")))
+            #expect(body["next_action"] as? String == (safe ? "repeat_same_key" : (kind == "finished" ? "none" : "inspect_and_plan_again")))
+            if ["running", "expired", "timeout"].contains(kind) { #expect(body["error"] as? String == "operation_timeout") }
+        }
+    }
+
     private struct Scenario: Sendable {
         let before: Value
         let desired: Value

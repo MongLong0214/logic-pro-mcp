@@ -2829,6 +2829,99 @@ struct CoordFreeTrackToggleTests {
         #expect(f.builder.actionCalls.isEmpty)
     }
 
+    // MARK: - #2069: the focus in the Browser's search field after a project opens
+
+    /// The Library's search field in the ko-KR census of 2026-09-21: an AXTextField with subrole AXSearchField and
+    /// an empty AXValue, beside the Tracks area (a group holding the scroll area of the Tracks contents).
+    /// Without `subrole` it is any other text field.
+    private func focusSearchField(
+        _ f: ToggleFixture, value: String = "", subrole: String? = kAXSearchFieldSubrole as String
+    ) -> (field: AXUIElement, tracksArea: AXUIElement) {
+        let b = f.builder
+        let window = b.element(9001)
+        let browser = b.element(9820), field = b.element(9821)
+        let tracksArea = b.element(9822), scroll = b.element(9823), content = b.element(9824)
+        for group in [browser, tracksArea, content] { b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String) }
+        b.setAttribute(scroll, kAXRoleAttribute as String, kAXScrollAreaRole as String)
+        b.setAttribute(content, kAXDescriptionAttribute as String, "Tracks contents")
+        b.setAttribute(field, kAXRoleAttribute as String, kAXTextFieldRole as String)
+        if let subrole { b.setAttribute(field, kAXSubroleAttribute as String, subrole) }
+        b.setAttribute(field, kAXValueAttribute as String, value)
+        b.setAttributeSettable(field, kAXValueAttribute as String, true)
+        b.setChildren(window, b.makeAXRuntime().children(window) + [browser, tracksArea])
+        b.setChildren(browser, [field])
+        b.setChildren(field, [])
+        b.setChildren(tracksArea, [scroll])
+        b.setChildren(scroll, [content])
+        b.setChildren(content, [])
+        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, field)
+        return (field, tracksArea)
+    }
+
+    @Test("select leaves an empty search field for the Tracks area; text in it or another field is refused",
+          arguments: [("", true), ("k", true), ("", false)])
+    func selectLeavesOnlyAnEmptySearchField(_ typed: String, _ search: Bool) async {
+        let f = makeToggleFixture(trackCount: 2, selected: [1])
+        let focus = focusSearchField(f, value: typed, subrole: search ? kAXSearchFieldSubrole as String : nil)
+        let channel = makeChannel(f, keyRuntime: KeyMouseRecorder().runtime(), setAttribute: { element, attribute, value in
+            if attribute == kAXFocusedAttribute as String, element == focus.tracksArea {
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, element)
+            } else if attribute == kAXSelectedChildrenAttribute as String, let rows = value as? [AXUIElement] {
+                for header in f.headers {
+                    f.builder.setAttribute(header, kAXSelectedAttribute as String, rows.contains { CFEqual(header, $0) })
+                }
+            } else { return false }
+            return true
+        })
+        let result = await channel.execute(operation: "track.select", params: ["index": "0"])
+        let left = typed.isEmpty && search
+        #expect(object(result.message)?["state"] as? String == (left ? "A" : "C"), "\(result.message)")
+        #expect(selectedRows(f) == (left ? [0] : [1]))
+        #expect(focusIs(f, left ? focus.tracksArea : focus.field))
+    }
+
+    @Test("the search field is left only when the Tracks area reads as focused afterwards")
+    func selectRefusesWhenTheTracksAreaDoesNotTakeTheFocus() async {
+        let f = makeToggleFixture(trackCount: 2, selected: [1])
+        let focus = focusSearchField(f)
+        // The write reports success and Logic keeps the search field focused.
+        let channel = makeChannel(f, keyRuntime: KeyMouseRecorder().runtime(), setAttribute: { _, _, _ in true })
+        let result = await channel.execute(operation: "track.select", params: ["index": "0"])
+        #expect(object(result.message)?["error"] as? String == "unsafe_focus_for_synthetic_key", "\(result.message)")
+        #expect(selectedRows(f) == [1])
+        #expect(focusIs(f, focus.field))
+    }
+
+    @Test("a focus that is back in the empty search field before the key stops the key")
+    func toggleKeyRefusesWhenTheFocusReturnsToTheSearchField() async throws {
+        let f = makeToggleFixture()
+        let focus = focusSearchField(f)
+        let key = KeyMouseRecorder()
+        final class Seen: @unchecked Sendable { var left = false, pressed = false }
+        let seen = Seen()
+        // The press does not flip the checkbox, and when it returns the focus is in the search field again.
+        let channel = makeChannel(f, keyRuntime: key.runtime(), performAction: { element, action in
+            if action == kAXPressAction as String, element == f.mute[0], seen.left {
+                seen.pressed = true
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, focus.field)
+            }
+            return true
+        }, setAttribute: { element, attribute, _ in
+            if attribute == kAXFocusedAttribute as String, element == focus.tracksArea {
+                seen.left = true
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, focus.tracksArea)
+            }
+            return true
+        })
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(!result.isSuccess, "\(result.message)")
+        #expect(seen.pressed, "\(result.message)")
+        #expect(key.keyEvents.isEmpty && key.flaggedKeyEvents.isEmpty)
+        #expect(focusIs(f, focus.field))
+    }
+
     // MARK: - Focus waits are polls, not sleeps
 
     private final class SleepLog: @unchecked Sendable {

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import os
 
 /// Logic's Edit menu commands on the region selection, and Undo / Redo.
 ///
@@ -101,7 +102,7 @@ struct RegionScene: Sendable {
     /// Nil unless the whole arrangement and every selection flag read.
     init?(_ runtime: AXLogicProElements.Runtime) {
         guard case .success(let read) = AccessibilityChannel.enumerateRegionItems(
-            runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true), read.readsWholeTree else { return nil }
+            runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true), read.readsWholeTree, !read.rowsUnresolved else { return nil }
         var regions: [Region] = [], selected: [Region] = []
         for entry in read.regions {
             guard entry.info.trackIndex >= 0, let help = entry.info.rawHelp,
@@ -111,6 +112,180 @@ struct RegionScene: Sendable {
             if flag { selected.append(region) }
         }
         self.init(regions: regions, selected: selected)
+    }
+}
+
+extension AccessibilityChannel {
+    struct RegionClipboard: Sendable {
+        private let stored = OSAllocatedUnfairLock<(count: Int, regions: [RegionScene.Region])?>(initialState: nil)
+
+        func remember(_ regions: [RegionScene.Region], count: Int) {
+            stored.withLock { $0 = (count, regions) }
+        }
+
+        func regions(at count: Int) -> [RegionScene.Region]? {
+            stored.withLock { $0?.count == count ? $0?.regions : nil }
+        }
+    }
+
+    struct RegionSpan: Equatable {
+        let start: [Int]
+        let end: [Int]
+    }
+
+    static func regionSpan(fromHelp help: String) -> RegionSpan? {
+        let bars = parseRegionBars(from: help)
+        guard bars.0 > 0, bars.1 >= bars.0 else { return nil }
+        let numbers = help.matches(of: /[0-9]+/)
+        let units = [AXLocalePolicy.chordBar, AXLocalePolicy.chordBeat,
+                     AXLocalePolicy.chordDivision, AXLocalePolicy.chordTick]
+        var index = 0
+        func position(_ bar: Int) -> [Int]? {
+            var parts = [1, 1, 1, 1]
+            for (i, unit) in units.enumerated() {
+                if index == numbers.count { break }
+                let number = numbers[index]
+                let at = number.range.lowerBound
+                if i > 0 && AXLocalePolicy.chordBar.matches(help, at: at) { break }
+                guard unit.matches(help, at: at), let value = Int(number.output), value > 0 else { return nil }
+                parts[i] = value
+                index += 1
+            }
+            return parts[0] == bar ? parts : nil
+        }
+        guard let start = position(bars.0), index < numbers.count, let end = position(bars.1),
+              index == numbers.count, start.lexicographicallyPrecedes(end) else { return nil }
+        return RegionSpan(start: start, end: end)
+    }
+
+    private static func editPlayhead(_ runtime: AXLogicProElements.Runtime) -> [Int]? {
+        let sliders = AXLogicProElements.playheadPositionSliders(runtime: runtime)
+        let labels = [AXLocalePolicy.barSliderLabel, AXLocalePolicy.beatSliderLabel,
+                      AXLocalePolicy.subdivisionSliderLabel, AXLocalePolicy.tickSliderLabel]
+        guard (2...4).contains(sliders.count) else { return nil }
+        var parts: [Int] = []
+        for (slider, label) in zip(sliders, labels) {
+            guard label.matches(AXHelpers.getDescription(slider, runtime: runtime.ax), mode: .exactStrict),
+                  let raw = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
+                  let value = Int(exactly: raw), value > 0 else { return nil }
+            parts.append(value)
+        }
+        return parts
+    }
+
+    /// The region counts and tracks have already passed landed(). Compare positions at the
+    /// precision Logic exposes. Never assume a meter or a number of ticks per division.
+    private static func placementFailure(
+        _ command: RegionEditCommand, before: RegionScene, after: RegionScene,
+        playhead: [Int]?, selectedTracks: [Int]?, copied: [RegionScene.Region]?, extras: inout [String: Any]
+    ) -> HonestContract.UncertainReason? {
+        typealias Located = (region: RegionScene.Region, span: RegionSpan)
+        func locate(_ regions: [RegionScene.Region]) -> [Located]? {
+            var result: [Located] = []
+            for region in regions {
+                guard let span = regionSpan(fromHelp: region.help) else { return nil }
+                result.append((region, span))
+            }
+            return result
+        }
+        func text(_ parts: [Int]) -> String { parts.map(String.init).joined(separator: ".") }
+        func distance(_ a: [Int], _ b: [Int]) -> [Int] { zip(a, b).map { $0 - $1 } }
+        // The help supplies no meter map or division size. Opposing differences
+        // can be a carry across a beat or bar, not proof of a wrong length.
+        func lengthFailure(_ old: RegionSpan, _ new: RegionSpan) -> HonestContract.UncertainReason? {
+            let a = distance(old.end, old.start), b = distance(new.end, new.start)
+            if a == b { return nil }
+            let pairs = zip(a, b)
+            return pairs.contains(where: { $0 < $1 }) && pairs.contains(where: { $0 > $1 })
+                ? .readbackUnavailable : .readbackMismatch
+        }
+        // Bars can be counted without the meter only between places at the same beat, division and tick.
+        func sameBeat(_ a: [Int], _ b: [Int]) -> Bool { a.dropFirst().elementsEqual(b.dropFirst()) }
+        if let playhead { extras["playhead"] = text(playhead) }
+        guard var added = locate(RegionScene.subtract(before.regions, from: after.regions)),
+              let earliest = added.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) })
+        else { return .readbackUnavailable }
+        extras["new_regions"] = added.map { entry -> [String: Any] in
+            ["track": entry.region.track, "start": text(entry.span.start), "end": text(entry.span.end)]
+        }
+        switch command {
+        case .paste:
+            guard let playhead else { return .readbackUnavailable }
+            guard earliest.starts(with: playhead) else { return .readbackMismatch }
+            guard let copied else { return nil }
+            guard copied.count == added.count else { return .readbackMismatch }
+            guard let originals = locate(copied),
+                  let origin = originals.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) }),
+                  originals.count == 1 || sameBeat(origin, earliest)
+            else { return .readbackUnavailable }
+            // Measured on 13.0.1 (2026-12-29): regions of one track go to the selected track, regions of several
+            // tracks go to the tracks they were copied from, whatever is selected.
+            var target: Int?
+            if Set(copied.map(\.track)).count == 1 {
+                guard let selectedTracks, selectedTracks.count == 1 else { return .readbackUnavailable }
+                target = selectedTracks[0]
+            }
+            if originals.count == 1, let old = originals.first, let new = added.first {
+                guard new.region.track == target, old.region.name == new.region.name else { return .readbackMismatch }
+                return lengthFailure(old.span, new.span)
+            }
+            for old in originals {
+                guard let i = added.firstIndex(where: { new in
+                    (target ?? old.region.track) == new.region.track && old.region.name == new.region.name
+                        && distance(old.span.start, origin) == distance(new.span.start, earliest)
+                        && distance(old.span.end, origin) == distance(new.span.end, earliest)
+                }) else { return .readbackMismatch }
+                added.remove(at: i)
+            }
+        case .duplicate:
+            // Measured on 13.0.1 (2026-12-29): every copy moves by the length of the whole selection.
+            guard let originals = locate(before.selected),
+                  let start = originals.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) }),
+                  let end = originals.map({ $0.span.end }).max(by: { $0.lexicographicallyPrecedes($1) }),
+                  originals.count == 1 || sameBeat(start, end) else { return .readbackUnavailable }
+            if originals.count == 1, let old = originals.first, let new = added.first {
+                guard new.span.start == end else { return .readbackMismatch }
+                return lengthFailure(old.span, new.span)
+            }
+            let shift = distance(end, start)
+            for old in originals {
+                guard let i = added.firstIndex(where: { new in
+                    old.region.track == new.region.track && distance(new.span.start, old.span.start) == shift
+                        && distance(new.span.end, new.span.start) == distance(old.span.end, old.span.start)
+                }) else { return .readbackMismatch }
+                added.remove(at: i)
+            }
+        case .join:
+            guard let originals = locate(before.selected),
+                  let start = originals.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) }),
+                  let end = originals.map({ $0.span.end }).max(by: { $0.lexicographicallyPrecedes($1) })
+            else { return .readbackUnavailable }
+            guard added.count == 1, added[0].span == RegionSpan(start: start, end: end) else { return .readbackMismatch }
+        case .split:
+            guard let playhead, let gone = locate(RegionScene.subtract(after.regions, from: before.regions))
+            else { return .readbackUnavailable }
+            guard let selected = locate(before.selected) else { return .readbackUnavailable }
+            var splitPosition: [Int]?
+            for old in gone {
+                guard let left = added.firstIndex(where: {
+                    $0.region.track == old.region.track && $0.span.start == old.span.start && $0.span.end.starts(with: playhead)
+                }) else { return .readbackMismatch }
+                let cut = added.remove(at: left).span.end
+                if let splitPosition, splitPosition != cut { return .readbackMismatch }
+                splitPosition = cut
+                guard let right = added.firstIndex(where: {
+                    $0.region.track == old.region.track && $0.span.start == cut && $0.span.end == old.span.end
+                }) else { return .readbackMismatch }
+                added.remove(at: right)
+            }
+            guard let cut = splitPosition else { return .readbackUnavailable }
+            let crossing = selected.filter {
+                $0.span.start.lexicographicallyPrecedes(cut) && cut.lexicographicallyPrecedes($0.span.end)
+            }
+            guard crossing.map(\.region).sorted() == gone.map(\.region).sorted() else { return .readbackMismatch }
+        default: break
+        }
+        return nil
     }
 }
 
@@ -165,14 +340,17 @@ extension AccessibilityChannel {
         case allRegions = "all_regions"
     }
 
-    /// Looks at once, then every 50 ms for up to `seconds`. A read that takes longer than that is one look.
+    /// Looks at once, then every 50 ms for up to `seconds`. A slow miss still gets a final look.
     static func waitForEffect(
         _ seconds: Double, isolation: isolated (any Actor)? = #isolation, _ check: () -> Bool
     ) async -> Bool {
         let end = ContinuousClock.now + .seconds(seconds)
+        var last = seconds <= 0
         while !check() {
-            guard ContinuousClock.now < end, !Task.isCancelled else { return false }
-            try? await Task.sleep(for: .milliseconds(50))
+            guard !last, !AXHelpers.controlLookupStopped else { return false }
+            if ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
+            guard !AXHelpers.controlLookupStopped else { return false }
+            last = ContinuousClock.now >= end
         }
         return true
     }
@@ -268,6 +446,7 @@ extension AccessibilityChannel {
         move: RegionMove? = nil,
         runtime: AXLogicProElements.Runtime = .production,
         processRuntime: ProcessUtils.Runtime = .production,
+        regionClipboard: RegionClipboard = RegionClipboard(),
         clipboardChanges: @Sendable () -> Int = { NSPasteboard.general.changeCount },
         seconds: Double = 3
     ) async -> ChannelResult {
@@ -312,6 +491,8 @@ extension AccessibilityChannel {
                           ["regions_before": before.regions.count, "selected_before": before.selected.count])
         }
         if let (error, hint) = move?.refusal(before, in: window, runtime) { return refuse(error, hint) }
+        let playhead = command == .paste || command == .split ? editPlayhead(runtime) : nil
+        let selectedTracks = command == .paste ? AXLogicProElements.selectedTrackIndices(runtime: runtime) : nil
         // Reading every region takes time, and the menu item acts on the pane that has the focus now.
         guard tracksAreaHasFocus(tracksArea, runtime) else {
             return refuse(.unsupportedState, "the focus left the Tracks area while the regions were read")
@@ -322,19 +503,32 @@ extension AccessibilityChannel {
         let clipboard = clipboardChanges()
         let pressReturned = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
         var after: RegionScene?
+        var copyCount = clipboard
         let landed = await waitForEffect(seconds) {
             after = RegionScene(runtime)
+            if command == .copy { copyCount = clipboardChanges() }
             return after.map { command.landed(before: before, after: $0, on: move?.to) } == true
-                && (command != .copy || clipboardChanges() != clipboard)
+                && (command != .copy || copyCount != clipboard)
         }
-        let extras: [String: Any] = [
+        var extras: [String: Any] = [
             "operation": operation, "via": "edit_menu_item", "write_attempted": true, "press_returned": pressReturned,
             "menu_item_shown_enabled": shownEnabled,
             "selected_before": before.selected.count, "regions_before": before.regions.count,
             "regions_after": after?.regions.count ?? NSNull(), "selected_after": after?.selected.count ?? NSNull(),
             "verify_source": command == .copy ? "clipboard_change_count" : "arrange_regions",
         ]
-        if landed { return .success(HonestContract.encodeStateA(extras: extras)) }
+        if landed, let after {
+            if command == .copy { regionClipboard.remember(before.selected, count: copyCount) }
+            if [.paste, .split, .join, .duplicate].contains(command) {
+                if let reason = placementFailure(command, before: before, after: after, playhead: playhead, selectedTracks: selectedTracks,
+                    copied: regionClipboard.regions(at: clipboard), extras: &extras) {
+                    extras["safe_to_retry"] = false
+                    return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
+                }
+                extras["placement"] = "verified"
+            }
+            return .success(HonestContract.encodeStateA(extras: extras))
+        }
         return .success(HonestContract.encodeStateB(
             reason: after == nil ? .readbackUnavailable : .readbackMismatch,
             extras: extras.merging(["dialog_open": AXLogicProElements.dialogPresent(runtime: runtime), "safe_to_retry": false]) { _, new in new }))

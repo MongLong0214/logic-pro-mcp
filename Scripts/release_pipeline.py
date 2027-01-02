@@ -61,7 +61,7 @@ ROOT = Path(__file__).resolve().parent.parent
 GH = os.environ.get("LPM_GH_BIN", "gh")
 SEMVER = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 STAGES = ["preflight", "cut", "land", "candidate", "qualify-and-tag", "publish-verify",
-          "metadata", "registry", "docs", "site", "verify"]
+          "metadata", "registry", "issues", "docs", "site", "verify"]
 DEVELOPER_DIR = "/Library/Developer/CommandLineTools"
 POLL_LIMIT = int(os.environ.get("LPM_POLL_LIMIT_SECONDS", str(8 * 3600)))
 sleep = time.sleep  # a test seam
@@ -269,7 +269,7 @@ DECLARATIONS = {
         r"(?:The source is at {v}(?:, which is not published yet)?\. )?"
         r"(The Formula and `server\.json` name .*)",
     ),
-    SERVER_CONFIG: ('static let serverVersion = "{v}"',),
+    SERVER_CONFIG: ('static let serverVersion = "{v}"', 'static let versionMarker = "LOGIC_PRO_MCP_VERSION={v}"'),
     "Scripts/install.sh": ('VERSION="${{LOGIC_PRO_MCP_VERSION:-v{v}}}"',),
     "Scripts/build_mcpb.py": (
         'python3 Scripts/build_mcpb.py --binary LogicProMCP --version v{v} --out LogicProMCP.mcpb',
@@ -591,6 +591,7 @@ def stage_preflight(ctx):
     latest = latest_stable()
     if latest and vtuple(ctx.version) <= vtuple(latest):
         raise Stop("failed", f"{ctx.version} is not greater than latest stable {latest}")
+    issues_planned(ctx)
     return "done", f"main==origin/main {main_head(ctx)[:8]} latest={latest} no-hold"
 
 
@@ -1553,7 +1554,81 @@ def stage_registry(ctx):
     return "done", f"run {ended['id']}; registry lists {ctx.ver}"
 
 
-# ---------------------------------------------------------------- 9. docs
+# ---------------------------------------------------------------- 9. issues
+
+# The milestone named like the version is the list of what the release finishes. v3.24.0 was public with all 54 issues
+# still open: the list stood in a note, and only three of its 25 had reached the script that closed them.
+
+def milestone(ctx):
+    found = [m for m in gh_json(["api", f"repos/{REPO}/milestones?state=all&per_page=100"]) or [] if m["title"] == ctx.ver]
+    return found[0] if found else None
+
+
+def milestone_open(number):
+    return sorted(gh_json(["api", f"repos/{REPO}/issues?milestone={number}&state=open&per_page=100"]) or [],
+                  key=lambda item: item["number"])
+
+
+def changelog_issues(changelog, version):
+    """The issues that the release's own section of the change log names; [Unreleased] while it has no section yet."""
+    head = (re.search(rf"^## \[{re.escape(version)}\].*$", changelog, re.M)
+            or re.search(r"^## \[Unreleased\].*$", changelog, re.M))
+    if not head:
+        return []
+    rest = changelog[head.end():]
+    end = re.search(r"^## ", rest, re.M)
+    return sorted({int(n) for n in re.findall(r"(?<![\w/])#(\d+)", rest[: end.start()] if end else rest)})
+
+
+def unplanned_issues(ctx):
+    """Open issues that this release changed and that are in no milestone: nobody has decided whether it finishes them."""
+    named = changelog_issues(main_file(ctx, "CHANGELOG.md") or "", ctx.ver)
+    free = {i["number"] for i in gh_json(["api", f"repos/{REPO}/issues?milestone=none&state=open&per_page=100"]) or []
+            if "pull_request" not in i}
+    return [n for n in named if n in free]
+
+
+def issues_planned(ctx):
+    """Refuse a release whose list of finished issues does not exist or leaves one out."""
+    if not milestone(ctx):
+        raise Stop("failed", f"no milestone {ctx.ver}: it is the list of the issues that this release closes")
+    unplanned = unplanned_issues(ctx)
+    if unplanned:
+        raise Stop("failed", f"the change log names {', '.join(f'#{n}' for n in unplanned)}, open and in no milestone: "
+                             f"put each into {ctx.ver} if this release finishes it, otherwise into a later one")
+
+
+def stage_issues(ctx):
+    """Post the prepared answer in every open issue of the milestone and close it; end only when none is open."""
+    found = milestone(ctx)
+    if not found:
+        raise Stop("failed", f"no milestone {ctx.ver}: it is the list of the issues that this release closes")
+    waiting, closed, missing = milestone_open(found["number"]), [], []
+    if ctx.dry:
+        return "skipped", f"dry-run: {len(waiting)} open in milestone {ctx.ver}"
+    for item in waiting:
+        number = item["number"]
+        answer = ctx.work / "answers" / f"{number}.md"
+        text = answer.read_text(encoding="utf-8").strip() if answer.exists() else ""
+        if "pull_request" in item or not text:
+            missing.append(number)
+            continue
+        said = gh_json(["api", f"repos/{REPO}/issues/{number}/comments?per_page=100"]) or []
+        if not any((comment.get("body") or "").replace("\r\n", "\n").strip() == text for comment in said):
+            gh(["issue", "comment", str(number), "-R", REPO, "--body-file", str(answer)])
+        gh(["issue", "close", str(number), "-R", REPO, "--reason", "completed"])
+        closed.append(number)
+    if missing:
+        raise Stop("failed", f"closed {len(closed)}; still open in milestone {ctx.ver}: "
+                             f"{', '.join(f'#{n}' for n in missing)}. Write {ctx.work}/answers/<number>.md for each, "
+                             "or move it to a later milestone")
+    poll("the milestone to be empty", lambda: None if milestone_open(found["number"]) else True, interval=5, limit=60)
+    if found["state"] != "closed":
+        gh(["api", "-X", "PATCH", f"repos/{REPO}/milestones/{found['number']}", "-f", "state=closed"])
+    return "done" if closed else "skipped", f"milestone {ctx.ver} has no open issue; closed now: {len(closed)}"
+
+
+# ---------------------------------------------------------------- 10. docs
 
 ROADMAP_ROW = re.compile(r"^\| (#(\d+))( \((?:closed|open)\))? \|", re.M)
 
@@ -1620,34 +1695,32 @@ def stage_site(ctx):
     if site_shows(ctx.ver):
         return "skipped", f"{SITE_URL} shows {ctx.ver}"
     ctx.work.mkdir(parents=True, exist_ok=True)
-    out = ctx.work / f"site-facts-{ctx.version}.json"
-    try:
-        facts = release_notes.facts(main_file(ctx, "CHANGELOG.md"), ctx.ver)
-        facts["distribution"] = {"githubRelease": "published", "homebrew": ctx.ver, "registry": ctx.ver}
-        out.write_text(json.dumps(facts, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    except ValueError as error:
-        if not ctx.dry:
-            raise Stop("failed", str(error))
-        out = f"not written: {error}"
     clone = ctx.work / "site"
     if not clone.exists():
         gh(["repo", "clone", SITE_REPO, str(clone), "--", "--depth", "1", "--quiet"])
     else:
         git(["pull", "--quiet", "--ff-only"], str(clone), check=False)
-    if "release-facts" not in (clone / "app/content/product-facts.ts").read_text(encoding="utf-8"):
-        # The site hard-codes its version in product-facts.ts, in claim-ledger sourceRefs, in per-tag
-        # evidence files and in prose, and its verify scripts pin them: reading one facts file needs a
-        # change to the site itself (CONTRIBUTING.md, Releasing, says which).
-        detail = f"site-needs-manual-structure (facts: {out})"
+    content = clone / "app/content"
+    try:
+        notes = json.loads((content / "release-facts.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        notes = None
+    if not isinstance(notes, dict) or notes.get("version") != ctx.ver:
         if ctx.dry:
-            return "skipped", f"dry-run: would fail {detail}"
-        raise Stop("failed", detail)
+            return "skipped", "dry-run: site-needs-release-notes"
+        raise Stop("failed", "site-needs-release-notes")
     if ctx.dry:
-        return "skipped", f"dry-run: would write app/content/release-facts.json, push, vercel deploy --prod ({out})"
-    shutil.copy(out, clone / "app/content/release-facts.json")
-    git(["add", "-A"], str(clone))
-    if git(["status", "--porcelain"], str(clone)).stdout.strip():
-        git(["commit", "--quiet", "-m", f"site: {ctx.version} facts"], str(clone))
+        return "skipped", "dry-run: would write app/content/surface-facts.json, push and deploy"
+    with worktree(ctx, "site-tag", ctx.version) as root:
+        try:
+            facts = dict(version=ctx.ver, **release_notes.surface_counts(root))
+        except (OSError, ValueError) as error:
+            raise Stop("failed", f"Cannot read surface counts at {ctx.version}: {error}") from error
+    path = "app/content/surface-facts.json"
+    (clone / path).write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
+    git(["add", "--", path], str(clone))
+    if git(["status", "--porcelain", "--", path], str(clone)).stdout.strip():
+        git(["commit", "--quiet", "-m", f"site: {ctx.version} facts", "--", path], str(clone))
     git(["push", "--quiet", "origin", "HEAD"], str(clone))  # a no-op when an earlier run already pushed it
     run(["vercel", "deploy", "--prod", "--yes"], cwd=str(clone))
     if not poll("the site to show the version", lambda: True if site_shows(ctx.ver) else None, interval=15, limit=300):
@@ -1716,8 +1789,15 @@ def stage_verify(ctx):
             raise Stop("failed", f"{SITE_URL} does not show {ctx.ver}")
         return f"{SITE_URL} shows {ctx.ver}"
 
+    def issues():
+        found = milestone(ctx)
+        left = milestone_open(found["number"]) if found else []
+        if not found or left:
+            raise Stop("failed", f"milestone {ctx.ver}: " + (f"{len(left)} still open" if found else "does not exist"))
+        return f"milestone {ctx.ver} has no open issue"
+
     for name, probe in (("tag", tag), ("release", release), ("formula", formula), ("registry", registry),
-                        ("readme", readme), ("site", site)):
+                        ("issues", issues), ("readme", readme), ("site", site)):
         fact(name, probe)
     failed = False
     for name, status, detail in facts:
@@ -1734,7 +1814,7 @@ def stage_verify(ctx):
 
 FUNCS = {"preflight": stage_preflight, "cut": stage_cut, "land": stage_land, "candidate": stage_candidate,
          "qualify-and-tag": stage_qualify_and_tag, "publish-verify": stage_publish_verify,
-         "metadata": stage_metadata, "registry": stage_registry, "docs": stage_docs, "site": stage_site,
+         "metadata": stage_metadata, "registry": stage_registry, "issues": stage_issues, "docs": stage_docs, "site": stage_site,
          "verify": stage_verify}
 
 

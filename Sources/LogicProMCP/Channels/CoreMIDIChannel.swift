@@ -1,6 +1,29 @@
 import CoreMIDI
 import Foundation
 
+/// Both sequence ports schedule one independent off per started note. Join even on
+/// cancellation so cleanup cannot send a second off for a pitch already released.
+func settleSequenceNoteOffs(
+    _ tasks: [Task<Void, Error>]
+) async -> (firstError: any Error, count: Int, indices: [Int], sendFailures: Int)? {
+    await withTaskCancellationHandler {
+        var indices: [Int] = []
+        var firstError: (any Error)?
+        var sendFailures = 0
+        for (index, task) in tasks.enumerated() {
+            if case .failure(let error) = await task.result {
+                indices.append(index)
+                if firstError == nil { firstError = error }
+                if !(error is CancellationError) { sendFailures += 1 }
+            }
+        }
+        guard let firstError else { return nil }
+        return (firstError, indices.count, indices, sendFailures)
+    } onCancel: {
+        for task in tasks { task.cancel() }
+    }
+}
+
 /// Channel that routes operations through CoreMIDI / MMC.
 actor CoreMIDIChannel: Channel {
     let id: ChannelID = .coreMIDI
@@ -492,7 +515,7 @@ actor CoreMIDIChannel: Channel {
             try await sendCoreMIDINoteOffs(startedNotes, channel: ch)
             if Task.isCancelled {
                 return .error(HonestContract.encodeStateC(
-                    error: .axWriteFailed,
+                    error: .cancelled,
                     hint: "send_chord cancelled after \(startedNotes.count) of \(notes.count) note-ons; each sent note-on got its note-off",
                     extras: [
                         "operation": operation,
@@ -552,11 +575,12 @@ actor CoreMIDIChannel: Channel {
                 if targetNs > nowNs {
                     try? await Task.sleep(nanoseconds: targetNs - nowNs)
                 }
+                if Task.isCancelled { break }
                 do {
                     try await engine.sendNoteOn(channel: event.channel, note: event.pitch, velocity: event.velocity)
                     startedEvents.append(event)
                 } catch {
-                    let settledFailure = await waitForCoreMIDINoteOffTasks(noteOffTasks)
+                    let settledFailure = await settleSequenceNoteOffs(noteOffTasks)
                     let cleanup = await attemptCoreMIDINoteCleanup(startedEvents)
                     return .error(Self.coreMIDISendFailure(
                         operation: operation,
@@ -589,7 +613,22 @@ actor CoreMIDIChannel: Channel {
                     try? await Task.sleep(nanoseconds: endTargetNs - nowNs)
                 }
             }
-            if let failure = await waitForCoreMIDINoteOffTasks(noteOffTasks) {
+            let failure = await settleSequenceNoteOffs(noteOffTasks)
+            if Task.isCancelled {
+                let pending = failure?.indices.map { startedEvents[$0] } ?? []
+                let cleanup = await attemptCoreMIDINoteCleanup(pending)
+                var extras = terminalPartialSendExtras([
+                    "operation": operation, "cancelled": true,
+                    "note_on_count_requested": events.count,
+                    "note_on_count": startedEvents.count,
+                    "note_off_count": startedEvents.count - cleanup.failureCount,
+                ], noteOnCountSent: startedEvents.count, cleanup: cleanup, priorCleanupSendFailures: failure?.sendFailures ?? 0)
+                extras["write_attempted"] = !startedEvents.isEmpty
+                return .error(HonestContract.encodeStateC(
+                    error: .cancelled, hint: "Sequence cancelled", extras: extras
+                ))
+            }
+            if let failure {
                 let cleanup = await attemptCoreMIDINoteCleanup(events)
                 return .error(Self.coreMIDISendFailure(
                     operation: operation,
@@ -799,11 +838,6 @@ actor CoreMIDIChannel: Channel {
         )
     }
 
-    private struct CoreMIDINoteOffFailure {
-        let count: Int
-        let firstError: any Error
-    }
-
     private struct CoreMIDINoteCleanup {
         let attemptedCount: Int
         let failureCount: Int
@@ -883,24 +917,6 @@ actor CoreMIDIChannel: Channel {
         return pending
     }
 
-    private func waitForCoreMIDINoteOffTasks(
-        _ tasks: [Task<Void, Error>]
-    ) async -> CoreMIDINoteOffFailure? {
-        var failureCount = 0
-        var firstError: (any Error)?
-        for task in tasks {
-            do {
-                try await task.value
-            } catch {
-                failureCount += 1
-                if firstError == nil {
-                    firstError = error
-                }
-            }
-        }
-        guard let firstError else { return nil }
-        return CoreMIDINoteOffFailure(count: failureCount, firstError: firstError)
-    }
 
     func healthCheck() async -> ChannelHealth {
         let active = await engine.isActive

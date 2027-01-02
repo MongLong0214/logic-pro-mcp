@@ -229,6 +229,7 @@ struct SagaOutcome: Equatable, Sendable {
     var journal: [CompensationJournalRecord]
     var stateHistory: [SagaState]
     var preflightIssues: [PreflightIssue]
+    var stopReason: String?
 }
 
 actor MutationSaga {
@@ -551,6 +552,7 @@ actor MutationSaga {
         }
         var appliedIndices = Array(outcome.journal.indices)
         for (index, step) in plan.steps.enumerated().dropFirst(outcome.journal.count) {
+            approvedSessionRepair?.noteStep(index)
             if await cancellationRequested() {
                 return await cancel(
                     appliedIndices: appliedIndices,
@@ -796,8 +798,9 @@ actor MutationSaga {
         outcome: SagaOutcome,
         deadlineReached: @Sendable () -> Bool
     ) async -> SagaOutcome {
+        var cancelled = outcome
+        cancelled.stopReason = "cancelled"
         guard !appliedIndices.isEmpty else {
-            var cancelled = outcome
             advance(.cancelled, outcome: &cancelled)
             return cancelled
         }
@@ -805,7 +808,7 @@ actor MutationSaga {
             appliedIndices: appliedIndices,
             rollbackIsUncertain: false,
             executor: executor,
-            outcome: outcome,
+            outcome: cancelled,
             deadlineReached: deadlineReached
         )
     }

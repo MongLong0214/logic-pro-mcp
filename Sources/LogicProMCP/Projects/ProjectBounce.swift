@@ -13,7 +13,10 @@ enum ProjectBounce {
         var fileExtension: String { self == .aiff ? "aif" : rawValue }
     }
     enum BitDepth: String, CaseIterable, Codable, Sendable { case b16 = "16", b24 = "24", b32f = "32f" }
-    enum Range: String, CaseIterable, Codable, Sendable { case project, cycle }
+    enum Range: String, Codable, Sendable { case project, cycle
+        /// Cycle off and the range the window then shows, that of a selection. Callers cannot name it.
+        case selection
+    }
     enum Overwrite: String, CaseIterable, Codable, Sendable { case refuse, replace, unique }
 
     /// The rates Logic's Bounce dialog offers (measured on Logic 13.0).
@@ -31,7 +34,7 @@ enum ProjectBounce {
         let fileType: FileType
         let bitDepth: BitDepth?
         let sampleRate: Int?
-        let range: Range?
+        var range: Range?
         let overwrite: Overwrite
         let timeoutSeconds: Double
 
@@ -76,7 +79,7 @@ enum ProjectBounce {
         }
         if let given = params["range"] {
             settings.range = given.stringValue.flatMap(Range.init(rawValue:))
-            guard settings.range != nil else { return .failure(ParseFailure(message: "range must be project or cycle")) }
+            guard settings.range == .project || settings.range == .cycle else { return .failure(ParseFailure(message: "range must be project or cycle")) }
         }
         return .success(settings)
     }
@@ -155,7 +158,7 @@ enum ProjectBounce {
     static let requestKey = "request"
 
     /// Validates, then sends the request once. A refusal here has not touched Logic.
-    static func run(params: [String: Value], project: String, execute: ([String: String]) async -> ChannelResult) async -> ChannelResult {
+    static func run(params: [String: Value], project: String, range: Range? = nil, execute: ([String: String]) async -> ChannelResult) async -> ChannelResult {
         var request: Request
         switch parse(params) {
         case .failure(let failure):
@@ -166,6 +169,7 @@ enum ProjectBounce {
         case .success(let parsed): request = parsed
         }
         request.projectPath = project
+        if let range { request.range = range }
         guard resolveFinalPath(request) != nil, let json = try? JSONEncoder().encode(request) else {
             return envelope(existing(request), request)
         }
@@ -194,6 +198,7 @@ enum ProjectBounce {
         /// What an export left behind whose result has no name yet.
         var unfinished: String?
         var cycle: ExportRun.Cycle?
+        var metronome: Bool?
         var cycleRestored: Bool? { cycle?.restored }
     }
 
@@ -205,21 +210,25 @@ enum ProjectBounce {
         }
         guard let target = resolveFinalPath(request) else { return existing(request) }
         let staging = ExportStaging.bounce(project: request.projectPath, target: target), file = staging.file ?? ""
+        var metronome: Bool?
         func said(_ hint: String, _ cycle: ExportRun.Cycle?) -> String { [hint, cycle?.note].compactMap { $0 }.joined(separator: " ") }
         func uncertain(_ problem: ExportRun.Problem, fired: Bool, cycle: ExportRun.Cycle?) -> Outcome {
             Outcome(state: .uncertain, stage: problem.stage, hint: said(problem.hint, cycle), fired: fired, path: target,
-                    settings: staging.readIntent()?.settings, unfinished: staging.leftovers, cycle: cycle)
+                    settings: staging.readIntent()?.settings, unfinished: staging.leftovers, cycle: cycle, metronome: metronome)
         }
         let end = ExportRun(
             logic: logic, staging: staging, project: request.projectPath, target: target, asked: request.asked,
             range: request.range, timeout: request.timeoutSeconds,
-            press: { try logic.bounce(request, file, $0, $1) },
+            press: { marker, beforePress in
+                metronome = logic.metronome()
+                try logic.bounce(request, file, marker, beforePress)
+            },
             incomplete: { intent, files in incomplete(intent, file: files.first ?? file, pause: logic.pause) }
         ).run()
         switch end {
         case .refused(let problem, let cycle):
             return Outcome(state: .refused, stage: problem.stage, hint: said(problem.hint + " Nothing was bounced.", cycle),
-                           path: target, cycle: cycle)
+                           path: target, cycle: cycle, metronome: metronome)
         case .uncertain(let problem, let fired, let cycle):
             return uncertain(problem, fired: fired, cycle: cycle)
         case .finished(let intent, _, let fired, let cycle):
@@ -234,7 +243,7 @@ enum ProjectBounce {
             }
             staging.close()
             var outcome = Outcome(state: .verified, fired: fired, recovered: !fired, path: target, header: header,
-                                  settings: intent.settings, cycle: cycle)
+                                  settings: intent.settings, cycle: cycle, metronome: metronome)
             if let mismatch = intent.settings?.mismatch(header) {
                 (outcome.state, outcome.stage, outcome.hint) = (.uncertain, "file_differs_from_settings", "The file has \(mismatch).")
             }
@@ -264,6 +273,12 @@ enum ProjectBounce {
             "bounce_fired": outcome.fired, "write_attempted": outcome.fired, "recovered": outcome.recovered,
             "requested": request.asked.merging(["overwrite": request.overwrite.rawValue, "filename": request.filename]) { $1 },
         ]
+        if outcome.fired || outcome.metronome != nil {
+            extras["metronome"] = outcome.metronome.map { $0 ? "on" : "off" } ?? "unreadable"
+        }
+        if outcome.metronome == true {
+            extras["advice"] = "Turn off the metronome before bouncing if you want a file without the click."
+        }
         extras["settings"] = outcome.settings?.json
         extras["unfinished"] = outcome.unfinished
         extras["cycle_restored"] = outcome.cycleRestored

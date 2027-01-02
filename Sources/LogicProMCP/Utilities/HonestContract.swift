@@ -518,7 +518,21 @@ enum HonestContract {
     /// and tests stay stable across runs. Values that JSONSerialization can't
     /// encode fall back to `String(describing:)`.
     static func jsonString(_ dict: [String: Any]) -> String {
-        let sanitized = sanitize(dict)
+        var payload = dict
+        let operation = dict["operation"] as? String
+        if operation != "logic_system.doctor", operation != "system.doctor",
+           dict["state"] as? String == "C", dict["write_attempted"] as? Bool != true,
+           dict["effect_unknown"] as? Bool != true,
+           let error = dict["error"] as? String {
+            let blocked = ["post_event_denied", "permission_denied", "ax_unresponsive",
+                           "activation_timed_out", "logic_not_frontmost"].contains(error)
+            let beforeWrite = dict["write_attempted"] as? Bool == false
+            if blocked || (error == "operation_timeout" && beforeWrite)
+                || dict["frontmost_preparation"] as? String == "activation_timed_out" {
+                payload["diagnostic"] = ["tool": "logic_system", "command": "doctor"]
+            }
+        }
+        let sanitized = sanitize(payload)
         guard JSONSerialization.isValidJSONObject(sanitized),
               let data = try? JSONSerialization.data(
                 withJSONObject: sanitized, options: [.sortedKeys]

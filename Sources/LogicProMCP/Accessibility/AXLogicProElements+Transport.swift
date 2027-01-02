@@ -391,7 +391,20 @@ extension AXLogicProElements {
         var element: AXUIElement? { if case .found(let bar) = self { return bar } else { return nil } }
     }
 
+    /// Logic draws its Control Bar anew after some presses. An element that the lookup had listed can then be
+    /// gone before its name is read (-25202, seen for Count In right after Metronome on Logic 13.0.1 in Korean).
+    /// Nothing was decided from that lookup, so a complete new one may answer, twice at most.
     static func controlBarResolution(in window: AXUIElement? = nil, runtime: Runtime = .production) -> ControlBarResolution {
+        var found = controlBarLookup(in: window, runtime: runtime)
+        for _ in 0..<2 {
+            guard case .refused(let reason) = found, reason.hasSuffix(":\(AXError.invalidUIElement.rawValue)"),
+                  !PeriodicRead.active, !Task.isCancelled else { break }
+            found = controlBarLookup(in: window, runtime: runtime)
+        }
+        return found
+    }
+
+    private static func controlBarLookup(in window: AXUIElement?, runtime: Runtime) -> ControlBarResolution {
         let box = ControlBarRefusal()
         let bar = ControlBarRefusal.$current.withValue(box) {
             if let window { return getControlBar(in: window, runtime: runtime.ax) }

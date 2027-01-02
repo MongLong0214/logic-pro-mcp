@@ -19,6 +19,7 @@ from livekit import recipe_runner
 manifest = importlib.import_module("ci-test-shard-manifest")
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "QUALIFICATION-SUMMARY.json"
+SITE = "https://github.com/MongLong0214/logic-pro-mcp"
 LOGIC_PLIST = "/Applications/Logic Pro.app/Contents/Info.plist"
 
 
@@ -59,13 +60,18 @@ def observed_tests(directory, inventory):
     return lanes
 
 
+def release_keys(listed, locale=None):
+    return [recipe_runner.row_key(r) for r in recipe_runner.read_table()["recipes"]
+            if recipe_runner.released(r) and r["op"] not in listed
+            and (locale is None or locale in recipe_runner.row_locales(r))]
+
+
 def recipe_results(path, listed):
-    expected = [r["op"] for r in recipe_runner.read_table()["recipes"]
-                if recipe_runner.released(r) and r["op"] not in listed]
     # The runner exits without creating an output directory for an empty release selection.
-    if not expected and not path.parent.exists():
+    if not path.parent.exists() and not release_keys(listed):
         return None
     report = json.loads(path.read_text(), object_pairs_hook=unique)
+    expected = release_keys(listed, report["locale"])
     if not expected or report["selected"] != expected:
         raise ValueError("wrong release recipe selection")
     return report
@@ -82,7 +88,11 @@ def dispositions(gate, report, digest):
                 or report["locale"] not in recipe_runner.LOCALES
                 or report["results"] != dict.fromkeys(selected, "pass")):
             raise ValueError("incomplete, failed or mismatched release recipes")
-        delegated = set(selected)
+        for key in selected:
+            match = re.fullmatch(r"([^\[\]]+)(?:\[[^,\[\]\s]+(?: [^,\[\]\s]+)*\])?", key)
+            if not match:
+                raise ValueError("invalid recipe key")
+            delegated.add(match[1])
     if not delegated <= gate.keys():
         raise ValueError("recipe without gate observation")
     exercised, unqualified = [], {}
@@ -176,7 +186,8 @@ def declared_claims(version, root=ROOT):
     deferrals); `release_notes` names it as not covered. A command proved by a recipe has to pass that recipe anyway."""
     named, promised = named_operations(version, root)
     gaps = read_object(root / "docs/qualification/not-qualified-logic13.json")
-    recipes = {r["op"] for r in recipe_runner.read_table()["recipes"] if recipe_runner.released(r)}
+    # A case row (`op[case]`, gate false) probes one situation and does not prove the command itself.
+    recipes = {r["op"] for r in recipe_runner.read_table()["recipes"] if recipe_runner.released(r) and "case" not in r}
     return promised | (named - {e["operation"] for e in gaps["entries"]} - recipes)
 
 
@@ -297,8 +308,11 @@ def release_notes(summary, root=ROOT):
     require(body and re.fullmatch(r"[0-9.]+ \([0-9A-Za-z.]+\)", summary["logic_version"]), "invalid coverage")
     named, _ = named_operations(summary["release_version"], root, set(summary["gate"]))
     uncovered = ", ".join(f"`{op}`" for op in sorted(named & set(summary["not_qualified"])))
+    tag = "v" + summary["release_version"].removeprefix("v")
     return (f"Verified on: Logic Pro {summary['logic_version']}, English and Korean on the qualification Mac.\n"
             "Not verified: other Logic Pro builds, languages and macOS configurations.\n"
+            f"Result of the check: [{NAME}]({SITE}/releases/download/{tag}/{NAME}). "
+            f"[Check the files yourself]({SITE}/blob/{tag}/README.md#verify-the-downloaded-release).\n"
             + (f"Named below but not covered by the automatic release check: {uncovered}.\n" if uncovered else "")
             + "\n" + body + "\n")
 
@@ -447,9 +461,8 @@ def check_release(summary, version, root=ROOT):
         host = lane == "host-tests"
         require(tests == manifest.listed_ids(inventory, "logic_host" if host else "live", None if host else lane),
                 "wrong test inventory")
-    recipes = [r["op"] for r in recipe_runner.read_table()["recipes"]
-               if recipe_runner.released(r) and r["op"] not in listed]
     for axis in summary["projections"].values():
+        recipes = release_keys(listed, axis["locale"])
         require((axis["recipes"] or {}).get("selected", []) == recipes, "wrong recipe selection")
         require(dispositions(axis["verdicts"], axis["recipes"], summary["binary_sha256"])[1] == listed,
                 "wrong native exceptions")

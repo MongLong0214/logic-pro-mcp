@@ -14,6 +14,7 @@ The verifier and the campaigns use the same absolute LPM_LIVE_LOCK, O_EXCL, reco
 protocol. An unreadable file is busy. In particular a partial write is never permission to start.
 """
 from hashlib import sha256
+import contextlib
 import json
 import os
 import subprocess
@@ -121,7 +122,14 @@ def take(owner):
     if inherited():
         return True, lambda: None
     if acquire(owner, pid=os.getpid()):
-        return True, lambda: release(pid=os.getpid())
+        stack = contextlib.ExitStack()
+        stack.callback(release, pid=os.getpid())
+        try:
+            stack.enter_context(exclusive.reserve_logic())
+        except OSError as exc:
+            stack.close()
+            return False, f"could not reserve Logic: {exc}"
+        return True, stack.close
     held = holder() or {}
     return False, f"another live run holds Logic ({held.get('owner')}, pid {held.get('pid')}); nothing was touched"
 

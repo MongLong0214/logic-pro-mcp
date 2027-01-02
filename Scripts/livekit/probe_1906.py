@@ -846,7 +846,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         from probe_1921 import first_strip, owned, parameter
         with self.mixer_for_read():
             def windows():
-                return list(self.get(self.app(), "AXWindows") or [])
+                self.close_load_notice()
+                # Logic lists a tooltip among its windows.
+                return [w for w in self.get(self.app(), "AXWindows") or [] if self.get(w, "AXRole") != "AXHelpTag"]
             before = windows()
             if not before:
                 raise ValueError("unreadable window baseline")
@@ -1140,7 +1142,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
 
     def run_points(self, results, points=POINTS):
         table = read_table()
-        recipes = {r["op"]: r for r in table["recipes"]}
+        recipes = {r["op"]: r for r in table["recipes"] if "case" not in r}
         states = dict(table["states"], compressor=[], send=[])
         active = None
         self.apart = False

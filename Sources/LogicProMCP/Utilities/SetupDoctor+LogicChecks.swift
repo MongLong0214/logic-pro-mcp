@@ -180,6 +180,7 @@ extension SetupDoctor {
                 blockedBy: cause
             )
         }
+        if let progress = runtime.progress { return progress.dialogCheck() }
         guard let info = runtime.blockingDialogInfo() else {
             return check(
                 id: "logic.blocking_dialog",

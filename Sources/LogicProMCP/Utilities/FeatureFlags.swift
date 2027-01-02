@@ -44,11 +44,12 @@ enum FeatureFlags: Sendable {
     }
     #endif
 
+    /// On unless the variable is exactly "0". A plan still needs its approval and passes every check before a write (#971).
     static var adr004MutationSaga: Bool {
         #if DEBUG
         if let adr004MutationSagaOverride { return adr004MutationSagaOverride }
         #endif
-        return ProcessInfo.processInfo.environment["LOGIC_MCP_ADR004_MUTATION_SAGA"] == "1"
+        return ProcessInfo.processInfo.environment["LOGIC_MCP_ADR004_MUTATION_SAGA"] != "0"
     }
 
     /// PRD (ADR-005 #288 R2): promoted from opt-in to DEFAULT ON, so the

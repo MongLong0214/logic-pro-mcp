@@ -759,18 +759,20 @@ struct ControlsViewBooleanParameterWriterTests {
             menuRevealAfterPolls: 0, readFailure: .sliderDescription,
             additionalSliderDescriptionFailure: true, viewSettleDelay: 0)
         var transitioned = false
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .controls, in: fixture.window, confirmationTimeout: 0.25,
-            headerBoundUndescribedView: { view in
-                if view == .editor, !transitioned,
-                   !afterSelection || fixture.controlsSelections.value == 1 {
-                    fixture.builder.setChildren(fixture.window,
-                        [fixture.originalSwitcher, fixture.builder.element(916), fixture.controlsTable])
-                    fixture.builder.setAttribute(fixture.originalSwitcher, kAXTitleAttribute as String, "컨트롤")
-                    transitioned = true
-                }
-                return true
-            }, runtime: fixture.runtime)
+        let result = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            ControlsViewBooleanParameterWriter.prepareView(
+                .controls, in: fixture.window, confirmationTimeout: 0.25,
+                headerBoundUndescribedView: { view in
+                    if view == .editor, !transitioned,
+                       !afterSelection || fixture.controlsSelections.value == 1 {
+                        fixture.builder.setChildren(fixture.window,
+                            [fixture.originalSwitcher, fixture.builder.element(916), fixture.controlsTable])
+                        fixture.builder.setAttribute(fixture.originalSwitcher, kAXTitleAttribute as String, "컨트롤")
+                        transitioned = true
+                    }
+                    return true
+                }, runtime: fixture.runtime)
+        }
         #expect(transitioned)
         if afterSelection {
             let ready: Bool
@@ -1128,30 +1130,22 @@ struct ControlsViewBooleanParameterWriterTests {
             menuRevealAfterPolls: 3
         )
 
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .editor,
-            in: fixture.window,
-            confirmationTimeout: 0.025,
-            runtime: fixture.runtime
-        )
-
+        let result = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            ControlsViewBooleanParameterWriter.prepareView(
+                .editor,
+                in: fixture.window,
+                confirmationTimeout: 0.025,
+                runtime: fixture.runtime
+            )
+        }
         let refused: Bool
         if case .refused(.viewStructureDidNotConfirm(.editor, _), restoration: _) = result {
             refused = true
         } else {
             refused = false
         }
-        // Both waits have to use the 25 ms `confirmationTimeout` passed in
-        // above rather than the 3 s default. A structural census is what
-        // `waitForView` repeats while it waits, so dropping the argument
-        // multiplies this count: measured 2026-09-07, 13 censuses with the
-        // argument and 119 without it. A loaded runner only makes the wait
-        // loop turn *fewer* times, so scheduling cannot cross this ceiling —
-        // unlike the wall clock it replaces, which failed three times on CI
-        // for branches containing no Swift at all (#804).
-        // `menuRevealAfterPolls: 3` keeps a nonzero fixture reveal on both the
-        // attempted switch and the restoration, so this stays a
-        // bounded-deadline test rather than an instant fixture.
+        // The supplied 25 ms timeout must govern both waits. The control below
+        // omits it and must perform substantially more structural censuses.
         let boundedBySuppliedTimeout = fixture.windowStructureCensuses.value <= 20
         let attemptedEditorSelection = fixture.editorSelections.value == 1
         let entryStructureRemainedControls = controlsStructureIsPresent(fixture)
@@ -1161,19 +1155,6 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(entryStructureRemainedControls)
     }
 
-    /// The control for the ceiling above, and the reason it discriminates.
-    ///
-    /// A ceiling nobody can cross is not a ceiling. This is the same fixture and
-    /// the same refusal with the `confirmationTimeout` argument left off, so the
-    /// writer's own 3 s `viewConfirmationTimeout` governs, and the census count
-    /// has to land in a different order of magnitude — measured 2026-09-07 at
-    /// 119 against 13. The bound here is a FLOOR because load takes the count
-    /// down and never up: a machine slow enough to turn this loop fewer than 40
-    /// times has failed for a reason worth seeing.
-    ///
-    /// It costs the ~3 s it is bounding. That is the price of the two
-    /// assertions meaning anything together, and it buys back the mutation run
-    /// that would otherwise have to be done by hand to read this number again.
     @Test func viewSwitchWithNoSuppliedTimeoutWaitsOnTheWritersOwnThreeSecondDefault() {
         let fixture = viewFixture(
             entry: .controls,
@@ -1182,12 +1163,13 @@ struct ControlsViewBooleanParameterWriterTests {
             menuRevealAfterPolls: 3
         )
 
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .editor,
-            in: fixture.window,
-            runtime: fixture.runtime
-        )
-
+        let result = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            ControlsViewBooleanParameterWriter.prepareView(
+                .editor,
+                in: fixture.window,
+                runtime: fixture.runtime
+            )
+        }
         let refused: Bool
         if case .refused(.viewStructureDidNotConfirm(.editor, _), restoration: _) = result {
             refused = true
@@ -1259,22 +1241,24 @@ struct ControlsViewBooleanParameterWriterTests {
             viewSettleDelay: 0.15
         )
 
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .editor,
-            in: fixture.window,
-            menuAppearanceTimeout: 0.025,
-            confirmationTimeout: 0.025,
-            runtime: fixture.runtime
-        )
+        let (refusedForSettleDeadline, entryStructureWasRestored) = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            let result = ControlsViewBooleanParameterWriter.prepareView(
+                .editor,
+                in: fixture.window,
+                menuAppearanceTimeout: 0.025,
+                confirmationTimeout: 0.025,
+                runtime: fixture.runtime
+            )
 
-        let refusedForSettleDeadline: Bool
-        if case .refused(.viewStructureDidNotConfirm(.editor, _), restoration: _) = result {
-            refusedForSettleDeadline = true
-        } else {
-            refusedForSettleDeadline = false
+            let refusedForSettleDeadline: Bool
+            if case .refused(.viewStructureDidNotConfirm(.editor, _), restoration: _) = result {
+                refusedForSettleDeadline = true
+            } else {
+                refusedForSettleDeadline = false
+            }
+            ReadbackPoll.timing.pause(seconds: 0.175)
+            return (refusedForSettleDeadline, controlsStructureIsPresent(fixture))
         }
-        Thread.sleep(forTimeInterval: 0.175)
-        let entryStructureWasRestored = controlsStructureIsPresent(fixture)
         let restorationWasExplicitlySelected = fixture.controlsSelections.value == 1
         #expect(refusedForSettleDeadline)
         #expect(entryStructureWasRestored)
@@ -1290,12 +1274,13 @@ struct ControlsViewBooleanParameterWriterTests {
             viewSettleDelay: 2.5
         )
 
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .editor,
-            in: fixture.window,
-            runtime: fixture.runtime
-        )
-
+        let result = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            ControlsViewBooleanParameterWriter.prepareView(
+                .editor,
+                in: fixture.window,
+                runtime: fixture.runtime
+            )
+        }
         let confirmed: Bool
         if case .ready = result {
             confirmed = true
@@ -1315,14 +1300,15 @@ struct ControlsViewBooleanParameterWriterTests {
             deadlineSnapshotAddsSecondTable: true
         )
 
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .editor,
-            in: fixture.window,
-            menuAppearanceTimeout: 0.025,
-            confirmationTimeout: 0.025,
-            runtime: fixture.runtime
-        )
-
+        let result = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            ControlsViewBooleanParameterWriter.prepareView(
+                .editor,
+                in: fixture.window,
+                menuAppearanceTimeout: 0.025,
+                confirmationTimeout: 0.025,
+                runtime: fixture.runtime
+            )
+        }
         let carriesDeadlineObservation: Bool
         if case let .refused(.viewStructureDidNotConfirm(.editor, observed), restoration: _) = result {
             carriesDeadlineObservation = observed.tableCount == 2
@@ -1433,13 +1419,14 @@ struct ControlsViewBooleanParameterWriterTests {
             viewSettleDelay: 0
         )
 
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .editor,
-            in: fixture.window,
-            confirmationTimeout: 0.025,
-            runtime: fixture.runtime
-        )
-
+        let result = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            ControlsViewBooleanParameterWriter.prepareView(
+                .editor,
+                in: fixture.window,
+                confirmationTimeout: 0.025,
+                runtime: fixture.runtime
+            )
+        }
         guard case let .refused(.viewStructureDidNotConfirm(.editor, missing), restoration: .some(restoration)) = result else {
             Issue.record("The missing editor structure must trigger a restoration")
             return
@@ -1554,7 +1541,7 @@ struct ControlsViewBooleanParameterWriterTests {
         let menuCensusPolls = MutableBox(0)
         let menuOpen = MutableBox(false)
         let menuVisible = MutableBox(false)
-        let pendingWindowChildren = MutableBox<(children: [AXUIElement], settlesAt: Date)?>(nil)
+        let pendingWindowChildren = MutableBox<(children: [AXUIElement], settlesAt: Double)?>(nil)
         let currentWindow = MutableBox(window)
         let sliderChildrenReadCount = MutableBox(0)
         let tableChildrenReadCount = MutableBox(0)
@@ -1676,7 +1663,7 @@ struct ControlsViewBooleanParameterWriterTests {
             childrenHandler: { element in
                 if CFEqual(element, window),
                    let pending = pendingWindowChildren.value,
-                   Date() >= pending.settlesAt {
+                   ReadbackPoll.timing.now() >= pending.settlesAt {
                     builder.setChildren(window, pending.children)
                     pendingWindowChildren.value = nil
                 }
@@ -1692,7 +1679,7 @@ struct ControlsViewBooleanParameterWriterTests {
                 }
                 if CFEqual(element, window),
                    let pending = pendingWindowChildren.value,
-                   Date() >= pending.settlesAt {
+                   ReadbackPoll.timing.now() >= pending.settlesAt {
                     builder.setChildren(window, pending.children)
                     pendingWindowChildren.value = nil
                 }
@@ -1796,14 +1783,14 @@ struct ControlsViewBooleanParameterWriterTests {
                     case .switchesStructure:
                         pendingWindowChildren.value = (
                             children: editorChildren,
-                            settlesAt: Date().addingTimeInterval(max(0, viewSettleDelay))
+                            settlesAt: ReadbackPoll.timing.now() + max(0, viewSettleDelay)
                         )
                     case .neverChanges:
                         break
                     case .becomesUnconfirmedThenControlsRestores:
                         pendingWindowChildren.value = (
                             children: [switcher, unsettledTable],
-                            settlesAt: Date().addingTimeInterval(max(0, viewSettleDelay))
+                            settlesAt: ReadbackPoll.timing.now() + max(0, viewSettleDelay)
                         )
                     }
                 case controlsKey:
@@ -1817,7 +1804,7 @@ struct ControlsViewBooleanParameterWriterTests {
                     case .switchesStructure, .becomesUnconfirmedThenControlsRestores:
                         pendingWindowChildren.value = (
                             children: controlsChildren,
-                            settlesAt: Date().addingTimeInterval(max(0, viewSettleDelay))
+                            settlesAt: ReadbackPoll.timing.now() + max(0, viewSettleDelay)
                         )
                     case .neverChanges:
                         break

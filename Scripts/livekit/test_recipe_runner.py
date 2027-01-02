@@ -315,7 +315,7 @@ class FastRunTests(unittest.TestCase):
                 if success:
                     it.prepare_bus_input(send=send)
                     if send:
-                        it.bind_bus_output.assert_called_once_with("Aux")
+                        it.bind_bus_output.assert_called_once_with("Aux", 5)
                     if fault != "none":
                         evidence = it.note.call_args.kwargs["bus_open"]
                         self.assertEqual(evidence["press_status"], -25204)
@@ -341,6 +341,305 @@ class FastRunTests(unittest.TestCase):
                 presses = [c.args[0] for c in it.ax.perform.call_args_list if c.args[1]=="AXPress"]
                 self.assertEqual(presses, ["button","leaf"] if success else
                                  ["button"] if fault in ("moved","wrong_owner","no_menu","error_wrong_owner","missing_leaf","note_error") else [])
+
+    def test_quantize_campaign_by_locale(self):
+        table = R.read_table()
+        rows = [r for r in table["recipes"] if r["op"] == "edit.quantize"]
+        keys = R.recipe_fingerprints(rows, table["states"])
+        base, = [r for r in rows if "case" not in r]
+        self.assertEqual(base["params"]["value"], "1/4")
+        with tempfile.TemporaryDirectory() as folder:
+            for locale in R.LOCALES:
+                due = R.select_rows(rows, None, False, locale)
+                self.assertIn(base, due)
+                if locale in ("en-US", "ko-KR"):
+                    self.assertEqual([r["params"]["value"] for r in due],
+                                     ["1/16T","1/8T","1/4T","1/64","1/32","1/16","1/8","1/2","1/1","1/4"])
+                else:
+                    self.assertEqual([r.get("case") for r in due], ["grid-labels", None])
+                selected = list(map(R.row_key, due))
+                provisional = dict(locale=locale, selected=list(keys), fingerprints=keys.copy(),
+                                   results=dict.fromkeys(keys, "not run"))
+                self.assertEqual(R.observed_rows(rows, provisional), due)
+                self.assertEqual(list(provisional["results"]), selected)
+                self.assertEqual(list(provisional["fingerprints"]), selected)
+                report = dict(mode="front", locale=locale, complete=True, sha256="digest",
+                              selected=selected, results=dict.fromkeys(selected,"pass"),
+                              fingerprints={k: keys[k] for k in selected})
+                path = Path(folder) / locale / "results.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps(report))
+                self.assertEqual(R.remaining_rows(folder,locale,"digest","front",rows,keys), [])
+            self.assertIn("edit.quantize", R.eligible(folder,"digest"))
+            report["results"]["edit.quantize[grid-labels]"] = "fail"
+            path.write_text(json.dumps(report))
+            self.assertNotIn("edit.quantize", R.eligible(folder,"digest"))
+            self.assertEqual(R.remaining_rows(folder,locale,"digest","front",rows,keys), due[:1])
+            changed = dict(rows[0], locales=["ko-KR"])
+            new = R.recipe_fingerprints([changed], table["states"])
+            self.assertEqual(R.remaining_rows(folder,"ko-KR","digest","front",[changed],new), [changed])
+        for bad in ([], None, "en-US", ["en"], ["ko-KR","ko-KR"]):
+            with self.assertRaises(ValueError):
+                R.select_rows([dict(rows[0], locales=bad)], None, False, "ko-KR")
+        self.assertEqual(R.select_rows(rows, "edit.quantize[1/2]", False, "de-DE"), [])
+
+    def test_grid_menu_once_and_closed_even_on_bad_labels(self):
+        it = R.Live.__new__(R.Live)
+        it.labels = json.loads(R.LEDGER.read_text())["labels"]
+        it.ax, it.app, it.window = Mock(), Mock(return_value="app"), Mock(return_value="window")
+        it.ax.walk.return_value = []
+        it.note, it.overlays = Mock(), Mock(return_value=[])
+        it.ui_strings = Mock(return_value={"Make Groove Template": "Groove-Template erzeugen"})
+        titles = [it.labels["quantizeGrid" + suffix]["variants"][0] for suffix in R.GRID_LABELS]
+        self.assertEqual({"quantizeGrid" + suffix for suffix in R.GRID_LABELS},
+                         {key for key in it.labels if key.startswith("quantizeGrid")} - {"quantizeGridQuarterNote"})
+        self.assertEqual(len(set(titles)), 9)
+        for fault in ("ok","missing","duplicate","disabled","wrong mark","wrong id"):
+            opened, actions = [], []
+            items = ["off","separator","Groove-Template erzeugen"] + titles + (titles[:1] if fault == "duplicate" else [])
+            if fault == "missing":
+                items.pop()
+            def perform(element, action):
+                actions.append((element,action))
+                opened[:] = ["menu"] if action == "AXPress" else []
+            def get(e, key):
+                title = "" if e == "separator" else e
+                return dict(AXRole="AXMenu" if e == "menu" else "AXMenuItem", AXTitle=title,
+                            AXIdentifier="wrong" if fault == "wrong id" and e == titles[0]
+                            else "Make Groove Template" if e == "Groove-Template erzeugen" else title,
+                            AXEnabled=e != "separator" and not (e == titles[0] and fault == "disabled"),
+                            AXMenuItemMarkChar=e == "off" and fault != "wrong mark").get(key)
+            it.get, it.ax.perform = get, perform
+            it.ax.children = lambda e: items if e == "menu" else opened.copy() if e == "app" else []
+            if fault == "ok":
+                it.check_grid_menu("inspector","grid","off")
+            else:
+                with self.assertRaises(RuntimeError):
+                    it.check_grid_menu("inspector","grid","off")
+            self.assertEqual(actions, [("grid","AXPress"),("menu","AXCancel")])
+
+    def test_the_surface_question_is_answered_in_ten_languages_for_our_name_only(self):
+        from logic_live_ax import matches
+        from probe_299 import connect_index
+        # Each language's own quotes, the names in its order; "Don't Connect" stands first as in German.
+        for text, no, yes in (("OSC app “TouchOSC” on “%s” wants to connect to Logic Pro.", "Don’t connect", "Connect"),
+                              ("L’app OSC «\xa0TouchOSC\xa0» sur «\xa0%s\xa0» veut se connecter à Logic\xa0Pro.", "Ne pas connecter", "Connecter"),
+                              ("Die OSC-App „TouchOSC“ auf „%s“ möchte die Verbindung zu Logic Pro herstellen.", "Nicht verbinden", "Verbinden"),
+                              ("L’app OSC TouchOSC su “%s” vuole connettersi a Logic Pro.", "Non connettere", "Connetti"),
+                              ("「%s」上的 OSC App「TouchOSC」想要連接 Logic Pro。", "不要連接", "連接"),
+                              ("‘%s’의 OSC 앱 ‘TouchOSC’이(가) Logic\xa0Pro에 연결하려고 합니다.", "연결하지 않음", "연결")):
+            for name, index in (("LogicProMCP", 1), ("iPad", None)):
+                row = dict(role="AXDialog", title="", text=[text % name], buttons=[no, yes])
+                self.assertEqual(connect_index(row, matches), index)
+
+    def test_case_selection_resume_and_promotion(self):
+        rows = R.select_rows(R.read_table()["recipes"], "mixer.set_volume[return],mixer.set_volume[stereo]", False)
+        a, b = map(R.row_key, rows)
+        self.assertEqual(R.select_rows(rows, b, False), rows[1:])
+        with self.assertRaises(SystemExit):
+            R.select_rows(rows + rows, None, False)
+        it, results = Mock(behind=False, surface_on=False), {}
+        it.row.side_effect = [([], [], 0, -6), (["wrong strip"], [], 0, 0)]
+        R.run_rows(it, rows, {}, results)
+        self.assertEqual(results, {a:"pass", b:"fail"})
+        keys = R.recipe_fingerprints(rows, R.read_table()["states"])
+        self.assertNotEqual(keys[a], keys[b])
+        with tempfile.TemporaryDirectory() as folder:
+            for locale in R.LOCALES:
+                path = Path(folder) / locale / "results.json"
+                path.parent.mkdir()
+                report = dict(mode="front", locale=locale, sha256="digest", complete=True,
+                              selected=[a,b], results={a:"pass", b:"pass"}, fingerprints=keys)
+                path.write_text(json.dumps(report))
+            self.assertIn("mixer.set_volume", R.eligible(folder, "digest"))
+            report["results"][b] = "fail"
+            path.write_text(json.dumps(report))
+            self.assertNotIn("mixer.set_volume", R.eligible(folder, "digest"))
+            self.assertEqual(R.remaining_rows(folder, locale, "digest", "front", rows, keys), rows[1:])
+
+    def test_new_cases_require_exact_independent_results(self):
+        rows = {R.row_key(r): r for r in R.read_table()["recipes"] if "case" in r}
+        self.assertEqual(len(rows), 23)
+        self.assertTrue(all(r["gate"] is False for r in rows.values()))
+        self.assertEqual(len([r for r in rows.values() if r["op"] == "edit.quantize"]), 10)
+        for key, bindings, before, good, bad in (
+                ("edit.quantize[1/8T]", {}, [[32.2,60,100,.6],[33.33,64,90,.6]],
+                 [[32.333,60,100,.6],[33.333,64,90,.6]], [[32,60,100,.6],[33,64,90,.6]]),
+                ("tracks.solo[2set]", dict(korean="ko"), [False,"ko"], [True,"ko"], [True,"other"]),
+                ("mixer.set_volume[stereo]", dict(master_before=0), [0,0], [-3,0], [-3,-3]),
+                ("project.close[saving_no]", {}, [0], [], [0])):
+            expect = R.fill(rows[key]["expect"], bindings)
+            self.assertFalse(R.unmet(expect, before, good, {}))
+            self.assertTrue(R.unmet(expect, before, bad, {}))
+
+    def test_dirty_quit_only_in_probe_and_restart_proves_each_choice(self):
+        import probe_1697
+        self.assertEqual([R.row_key(r) for r in R.read_table()["recipes"] if r["op"] == "project.quit"],
+                         ["project.quit"])
+        self.assertEqual(list(map(R.row_key, probe_1697.QUIT)), ["project.quit[saving_yes]", "project.quit[saving_no]"])
+        for row in probe_1697.QUIT:
+            yes = row["params"]["saving"] == "yes"
+            for correct in (True, False):
+                with tempfile.TemporaryDirectory() as folder, patch.object(R.subprocess, "run") as native:
+                    it = Mock(out=Path(folder), behind=False, typing=False, owned_documents=set(), apart=True)
+                    it.fixture = it.out / "fixture"
+                    it.fixture.mkdir()
+                    second = str(it.out / ("project.quit-" + row["case"] + ".logicx"))
+                    it.osa.side_effect = lambda query: "true" if "modified" in query else second
+                    it.read_document_count.return_value = 1
+                    it.read_logic_running.return_value = False
+                    it.read_mutes.side_effect = [[], [0]]
+                    it.read_reopened_mutes.return_value = [0] if yes == correct else []
+                    it.whole.side_effect = ["clean", "dirty", "dirty", "dirty" if yes else "clean"]
+                    it.call.side_effect = [({"error":"unsupported_state","write_attempted":False}, True),
+                                           ({"state":"A"}, False)]
+                    wrong, lost, _, _ = R.Live.saving_row(it, row)
+                    self.assertEqual(bool(wrong or lost), not correct)
+                    self.assertFalse(it.apart)
+                    self.assertEqual([c.args for c in it.call.call_args_list],
+                                     [("project.quit", dict(confirmed=True)), ("project.quit", row["params"])])
+                    it.read_logic_running.assert_called_once()
+                    self.assertEqual([c.args[0] for c in native.call_args_list],
+                                     [["open", "-b", "com.apple.logic10", second]] * 2)
+                    it.recover.assert_called_once()
+
+    def test_dirty_quit_lost_reply_still_restarts_logic(self):
+        import probe_1697
+        it = Mock(behind=False)
+        it.saving_row.side_effect = TimeoutError()
+        it.read_logic_running.return_value = False
+        with self.assertRaises(TimeoutError):
+            R.Live.row(it, probe_1697.QUIT[0], {})
+        it.recover.assert_called_once()
+
+    def test_korean_source_restored_on_failure_and_stop_even_during_restore(self):
+        for interrupt in ("none", "setup", "body", "restore", "error"):
+            it = R.Live.__new__(R.Live)
+            source = Mock(active="old")
+            source.current.side_effect = lambda: source.active
+            it.L = SimpleNamespace(Source=lambda: source, KOREAN_2SET="ko")
+            it.names = {}
+            def select(target):
+                source.active = target
+                if (target, interrupt) in (("ko", "setup"), ("old", "restore")):
+                    it.stop(R.signal.SIGTERM, None)
+            source.runtime.select_source_id.side_effect = select
+            def exercise():
+                with it.korean_input():
+                    self.assertEqual(source.active, "ko")
+                    if interrupt == "body":
+                        it.stop(R.signal.SIGINT, None)
+                    if interrupt == "error":
+                        raise ValueError("failed reading")
+            if interrupt == "none":
+                exercise()
+            else:
+                with self.assertRaises(ValueError if interrupt == "error" else SystemExit):
+                    exercise()
+            self.assertEqual(source.active, "old")
+
+    def test_automation_requires_unique_readable_toolbar_button(self):
+        it = R.Live.__new__(R.Live)
+        it.L, it.ax, it.window = L, Mock(), Mock()
+        box = dict(AXRole="AXCheckBox", AXSubrole="AXSegment", AXHelp="오토메이션 보기/가리기   A")
+        it.get = lambda element, key: element.get(key)
+        for value in (0, 1):
+            box["AXValue"] = value
+            it.ax.walk.return_value = [(box, 3), (dict(box, AXHelp="Other"), 3)]
+            self.assertIs(it.read_automation_visible(), bool(value))
+        for boxes in ([], [box, box], [dict(box, AXValue=None)]):
+            it.ax.walk.return_value = [(b, 3) for b in boxes]
+            with self.assertRaises(ValueError):
+                it.read_automation_visible()
+
+    def test_adjacent_return_and_editor_share_after_inverse_only(self):
+        rows = {R.row_key(r): r for r in R.read_table()["recipes"]}
+        for first, last in (("navigate.toggle_view[step_editor]", "navigate.toggle_view[score]"),
+                            ("mixer.set_volume[return]", "mixer.set_pan[return]")):
+            a, b = rows[first], rows[last]
+            self.assertTrue(R.can_share(a, b))
+            self.assertFalse(R.can_share(b, a))
+            self.assertFalse(R.can_share(dict(a, undo=[]), b))
+            self.assertFalse(R.can_share(a, dict(b, state="tracks")))
+
+    def test_shared_return_requires_same_route_and_one_verified_removal(self):
+        rows = [r for r in R.read_table()["recipes"] if r.get("case") == "return"]
+        clean = [["Track"], [], None]
+        def route(bus):
+            source = dict(kind="bus", number=bus)
+            return [["Track", "Recipe return"], [[source, False]], source]
+        for changed in (False, True):
+            it = R.Live.__new__(R.Live)
+            it.behind = it.typing = False
+            it.names, it.pinned_document = {}, None
+            it.note, it.cleanup, it.overlays = Mock(), Mock(), Mock(return_value=[])
+            it.whole = Mock(return_value=dict(tracks=[], regions=[], mixer=True))
+            it.window_evidence, it.steps = Mock(return_value={}), Mock()
+            it.mix_name, it.reference = Mock(return_value="Recipe return"), Mock(return_value="mix_ref")
+            it.read_aux_setup = Mock(side_effect=[route(5), route(5), route(6 if changed else 5), clean])
+            it.read = Mock(side_effect=lambda what: clean if what == "aux_setup" else 0)
+            it.settle = Mock(side_effect=[-6, 0, -.5, 0])
+            it.recipe_call = Mock(return_value=({"state":"A"}, False))
+            it.call = Mock(return_value=({}, True))
+            results = {}
+            R.run_rows(it, rows, {}, results)
+            self.assertEqual(results, dict.fromkeys(map(R.row_key, rows), "fail" if changed else "pass"))
+            self.assertEqual(it.recipe_call.call_count, 1 if changed else 2)
+            if not changed:
+                self.assertEqual([c.args[0][0].get("use") or c.args[0][0]["call"]
+                                  for c in it.steps.call_args_list if c.args[0]],
+                                 ["return_made", "mixer.set_volume", "mixer.set_pan", "mixer.remove_aux_bus_verified"])
+
+    def test_saving_refusal_precedes_write_and_native_reopen_decides(self):
+        row, = R.select_rows(R.read_table()["recipes"], "project.close[saving_yes]", False)
+        with tempfile.TemporaryDirectory() as directory, patch.object(R.subprocess, "run") as native:
+            it = Mock(out=Path(directory), behind=False, typing=False, owned_documents=set())
+            it.fixture = it.out / "fixture"
+            it.fixture.mkdir()
+            second = str(it.out / "project.close-saving_yes.logicx")
+            it.osa.side_effect = lambda query: "true" if "modified" in query else second
+            it.read_document_count.side_effect = [1,1,0,1]
+            it.read_mutes.side_effect = [[],[0]]
+            it.read_reopened_mutes.return_value = []
+            it.whole.side_effect = ["clean","dirty","dirty","clean"]
+            it.call.side_effect = [({"error":"unsupported_state","write_attempted":False},True),
+                                   ({"state":"A"},False)]
+            wrong, _, before, after = R.Live.saving_row(it, row)
+            self.assertTrue(wrong)
+            self.assertEqual((before,after), ([0],[]))
+            self.assertEqual(native.call_count, 2)
+            self.assertEqual([c.args[1] for c in it.call.call_args_list],
+                             [dict(confirmed=True,path=second), dict(confirmed=True,path=second,saving="yes")])
+            it.recover.assert_called_once()
+
+    def test_solo_allows_only_automatic_blink_on_other_headers(self):
+        row, = R.select_rows(R.read_table()["recipes"], "tracks.solo[2set]", False)
+        before = dict(tracks=[dict(mute=0),dict(solo=0)])
+        for value in (-1,0,1,None):
+            after = dict(tracks=[dict(mute=value),dict(solo=1)])
+            self.assertEqual(bool(R.changed(before, after, row)), value not in (-1,0))
+        before["regions"] = [["Pad", "help"]]
+        for name, ok in (("Pad, muted",True),("Pad, 음소거",True),("Pad, stummgeschaltet",True),("Pads, muted",False),("Pad!",False)):
+            after = dict(tracks=[dict(mute=-1),dict(solo=1)], regions=[[name, "help"]])
+            self.assertEqual(not R.changed(before, after, row), ok)
+
+    def test_bounce_requires_container_and_encoding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            it = SimpleNamespace(out=Path(folder))
+            dest = it.out / "bounces"
+            dest.mkdir()
+            # The words of afinfo on macOS 26.
+            for name, header, encoding, bits in (("Recipe.aif",b"FORM1234AIFF","24-bit big-endian signed integer","24"),
+                                                  ("Recipe.caf",b"caff","32-bit big-endian float","32f")):
+                path = dest / name
+                path.write_bytes(header)
+                with patch.object(R.subprocess, "run", return_value=SimpleNamespace(
+                        stdout="2 ch, 48000 Hz " + encoding + " estimated duration: 2.0")):
+                    self.assertEqual(R.Live.read_wav(it), [[name,48000,2,True,bits]])
+                    path.write_bytes(b"RIFF")
+                    with self.assertRaises(ValueError):
+                        R.Live.read_wav(it)
+                path.unlink()
 
     def test_only_explicit_current_retry_supersedes_a_failure(self):
         table = R.read_table()
@@ -704,6 +1003,81 @@ class FastRunTests(unittest.TestCase):
             self.assertEqual(bool(R.unmet(row["expect"], [5,1,1,1,False], value, {})), value != [4,1,1,1,False])
 
 
+    def test_quantize_reuses_inverse_but_reads_after_refusal(self):
+        row, = R.select_rows(R.read_table()["recipes"], "edit.quantize[1/2]", False)
+        original = [[32.2,60,100,.6],[33.33,64,90,.6]]
+        for final in (original, []):
+            it = R.Live.__new__(R.Live)
+            it.behind = it.typing = False
+            it.names, it.pinned_document, it.timing = {}, None, R.RowTiming(R.time.monotonic(), row["op"])
+            it.whole = Mock(return_value=dict(tracks=[], regions=[], mixer=True))
+            it.get, it.arrange_control = Mock(return_value=1), Mock()
+            it.steps, it.edit_undo = Mock(), Mock(return_value=True)
+            it.read = Mock(side_effect=[[], original, final, ["created"]])
+            it.settle = Mock(return_value=row["expect"]["adds"])
+            it.recipe_call, it.call = Mock(return_value=({}, False)), Mock(return_value=({}, True))
+            wrong, lost, _, _ = it.row(row,{})
+            self.assertEqual(wrong, [])
+            self.assertEqual(lost, [] if final else ["refusal changed state"])
+            self.assertEqual([c.args[0] for c in it.read.call_args_list].count("notes2"), 2)
+            self.assertEqual(it.edit_undo.call_count, 2 if final else 1)
+
+    def test_event_readers_share_only_a_verified_sequence(self):
+        rows = [r for r in R.read_table()["recipes"] if r.get("state") == "event_sequence"]
+        self.assertTrue(R.can_share(*rows))
+        self.assertFalse(R.can_share(*reversed(rows)))
+        notes = [[32.06,60,100,.8], [33.06,64,90,.8]]
+        reply = dict(state="B", verified=False, reason="timing_and_traversal_unproven",
+                     event_list_owner_proven=True, observed_rows_content_stable=True,
+                     selected_region_observation=dict(track_index=2),
+                     raw_rows=[{"Num":{"slider_value":pitch}, "Length/Info":{"group_slider_values":[1]}}
+                               for pitch in (60,64)])
+        for mismatch in (False, True):
+            it = R.Live.__new__(R.Live)
+            it.behind = it.typing = False
+            it.pinned_document, it.names = None, {}
+            it.note, it.cleanup, it.overlays = Mock(), Mock(), Mock(return_value=[])
+            it.whole = Mock(return_value=dict(tracks=[], regions=[], mixer=True))
+            it.get, it.arrange_control = Mock(return_value=1), Mock()
+            it.prepare_event_list, it.save_rail, it.steps = Mock(), Mock(), Mock()
+            it.read = Mock(side_effect=[[], notes, notes, [] if mismatch else notes, notes, notes, ["region"]])
+            it.settle = Mock(return_value=notes)
+            it.recipe_call = Mock(return_value=(reply, False))
+            it.call = Mock(side_effect=[(dict(region_ref="ref", region_ref_scope="session_project"), False),
+                                        ({}, True), ({}, True)])
+            it.edit_undo = Mock(return_value=True)
+            it.window_evidence = Mock(return_value={})
+            results = {}
+            R.run_rows(it, rows, {}, results)
+            self.assertEqual(results, dict.fromkeys([r["op"] for r in rows], "fail" if mismatch else "pass"))
+            self.assertEqual(it.prepare_event_list.call_count, 2)
+            if not mismatch:
+                self.assertEqual(it.recipe_call.call_count, 2)
+                self.assertEqual(it.call.call_count, 3)
+                self.assertEqual([c.args[0] for c in it.steps.call_args_list if c.args[0]],
+                                 [[{"use":"event_sequence"}], [{"use":"none_selected"}]])
+                it.edit_undo.assert_called_once_with("regions", [], limit=9, changed_now=True)
+
+    def test_send_baseline_uses_one_menu_after_binding_and_still_changes_mode(self):
+        row, = R.select_rows(R.read_table()["recipes"], "mixer.set_send_mode_verified", False)
+        for initial, target in (("pre_fader","post_pan"), ("post_pan","pre_fader")):
+            it = R.Live.__new__(R.Live)
+            it.behind = it.typing = False
+            it.names = dict(strip0=Mock(side_effect=["first","negative"]), send0=0)
+            it.pinned_document, it.timing = None, R.RowTiming(R.time.monotonic(), row["op"])
+            it.whole = Mock(return_value=dict(tracks=[], regions=[], mixer=True))
+            it.steps, it.edit_undo = Mock(), Mock(return_value=True)
+            mode = dict(mode=initial, other=["Bus"])
+            it.read_send0_mode = Mock(return_value=mode)
+            it.read = Mock(side_effect=[[], mode, mode])
+            it.settle = Mock(side_effect=[dict(mode=target, other=["Bus"]), mode])
+            it.recipe_call, it.call = Mock(return_value=({},False)), Mock(return_value=({},True))
+            self.assertEqual(it.row(row,{})[:2], ([],[]))
+            it.read_send0_mode.assert_called_once()
+            self.assertEqual(it.recipe_call.call_args.args[1], dict(target_ref="first", ordinal=0,
+                                                                    mode=target, expected_current=initial))
+            self.assertEqual(it.call.call_args.args[1]["target_ref"], "negative")
+
     def test_shared_send_keeps_both_probes_and_one_restoration(self):
         rows = [r for r in R.read_table()["recipes"] if r["op"] in
                 ("mixer.get_send_destination_verified", "mixer.get_send_bypass_verified")]
@@ -856,6 +1230,13 @@ class Recipes(unittest.TestCase):
         setting = patch.object(R, "FIXTURE", root)
         setting.start()
         self.addCleanup(setting.stop)
+
+    def test_grid_labels_preserve_one_selection(self):
+        row = next(r for r in R.read_table()["recipes"]
+                   if r["op"] == "edit.quantize" and r.get("case") == "grid-labels")
+        self.assertEqual(R.unmet(row["expect"], 1, 1, {}), [])
+        for before, after in [(0, 1), (1, 0), (2, 2)]:
+            self.assertTrue(R.unmet(row["expect"], before, after, {}))
 
     def test_unknown_fixture_has_no_fingerprint(self):
         table = R.read_table()
@@ -1011,11 +1392,11 @@ class Recipes(unittest.TestCase):
         table = R.read_table()["recipes"]
         with patch.object(R, "select_rows", side_effect=AssertionError("probe must stay fixed after promotion")):
             batches = probe_1697.batches()
-        self.assertCountEqual([op for batch in batches for op in batch], [r["op"] for r in table])
-        self.assertEqual(set(probe_1697.outstanding()), {"transport.set_cycle_range","system.setup_arm_key",
+        self.assertCountEqual([op for batch in batches for op in batch], [R.row_key(r) for r in table])
+        self.assertEqual(set(probe_1697.outstanding()), {"edit.region_tempo","system.doctor","transport.set_cycle_range","system.setup_arm_key",
                                                      "system.setup_control_surface","system.setup_midi_key_commands"})
         for batch in batches:
-            self.assertEqual(batch, [r["op"] for r in R.select_rows(table, ",".join(batch), False)])
+            self.assertEqual(batch, [R.row_key(r) for r in R.select_rows(table, ",".join(batch), False)])
         self.assertIn("project.apply_session_repair", batches[5])
         self.assertIn("midi.step_input", batches[6])
 
@@ -1114,6 +1495,17 @@ class Recipes(unittest.TestCase):
         it.named_strips = Mock(return_value=[("Deluxe Classic", "target"), ("Piano", "other")])
         it.ax = Mock()
         it.ax.children.return_value = ["setting"]
+        it.locale = Mock(return_value="zh-TW")
+        it.get = Mock(side_effect=lambda e,k: {"AXRole": "AXButton", "AXDescription": "寬闊底部", "AXValue": 0}[k])
+        # Traditional Chinese Logic shows the patch under its Library's translated name; the reading is the file's name.
+        with patch.object(R, "shown_patch_names", return_value={"Punchy Bottom": "寬闊底部", "Deluxe Classic": "高級經典"}):
+            self.assertEqual(it.read_instrument_patch(), "Punchy Bottom")
+        # Before, only the file's name was looked for: without the table the translated button is no setting.
+        english = patch.object(R, "shown_patch_names", return_value={})
+        english.start()
+        self.addCleanup(english.stop)
+        with self.assertRaises(ValueError):
+            it.read_instrument_patch()
         it.get = Mock(side_effect=lambda e,k: {"AXRole": "AXButton", "AXDescription": "Punchy Bottom", "AXValue": 0}[k])
         self.assertEqual(it.read_instrument_patch(), "Punchy Bottom")
         it.ax.children.assert_called_with("target")
@@ -1128,6 +1520,16 @@ class Recipes(unittest.TestCase):
         it.ax.children.return_value = []
         with self.assertRaises(ValueError):
             it.read_instrument_patch()
+
+    def test_the_customization_dialog_is_read_with_its_own_titles(self):
+        it = R.Live.__new__(R.Live)
+        localizable = {"Autopunch": "Punch automático", "Cycle": "Repetição"}
+        dialog = {"100296.title": "Punch Automático"}
+        it.ui_strings = Mock(side_effect=lambda table="Localizable": dialog if table == "TransportCustomization" else localizable)
+        self.assertEqual(it.customization_title("Autopunch", localizable), "Punch Automático")
+        self.assertEqual(it.customization_title("Cycle", localizable), "Repetição")
+        dialog.clear()   # English: only the nib, titled like Localizable
+        self.assertEqual(it.customization_title("Autopunch", {"Autopunch": "Autopunch"}), "Autopunch")
 
     def test_side_chain_uses_checked_menu_leaf_even_when_button_text_is_stale(self):
         live = R.Live.__new__(R.Live)
@@ -1975,6 +2377,16 @@ class ReviewTests(unittest.TestCase):
         partial = dict(reply, steps_confirmed=["create", "root"], observed_at_bar=["d major"])
         self.assertTrue(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,3,"d major"]], partial))
 
+    def test_chord_lane_waits_only_until_shown_then_closed(self):
+        it = R.Live.__new__(R.Live)
+        it.chord_track = Mock(side_effect=[None, "lane", "lane", None])
+        it.press_menu, it.note, it.ax = Mock(), Mock(), Mock()
+        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (0, [])}
+        with patch.object(R.time, "sleep") as sleep:
+            self.assertEqual(it.read_chords(), [])
+            sleep.assert_not_called()
+        self.assertEqual(it.press_menu.call_count, 2)
+
     def test_chord_members_and_menu(self):
         import probe_menu_interruptions as menu
         rows = [[3, 1, "c major"], [3, 3, "d major/f sharp"]]
@@ -2069,9 +2481,11 @@ class ReviewTests(unittest.TestCase):
             it = Mock(copy=Path(folder) / "Source.logicx")
             it.read_logic_version.return_value = "13.0"
             with patch.object(p, "saved", return_value={p.TRACK: {}}), \
+                    patch.object(p, "opened") as opened, \
                     patch.object(p, "monitored_edit", side_effect=RuntimeError("captured setup")) as edit:
                 with self.assertRaisesRegex(RuntimeError, "captured setup"):
                     p.measure(it, [])
+                opened.assert_called_once_with(it, it.copy)
                 tone, first, rest = edit.call_args.args[3]
                 self.assertEqual(tone, dict(field="plugin_insert", channel="Inst 2", value="Test Oscillator"))
                 self.assertEqual([first["field"], rest["field"]], ["import_midi", "import_midi"])
@@ -2334,6 +2748,7 @@ class AutomationProbeTests(unittest.TestCase):
         import probe_884 as p
         it = Mock()
         it.copy = Path("/tmp/run/copies/Source.logicx")
+        it.ax.f = {"AXUIElementCopyAttributeValue": Mock(return_value=(0, ["window"]))}
         it.get.return_value = ["window"]
         seen = [["Change.logicx - Tracks", "AXStandardWindow", "file:///Change.logicx/", False]]
         pending = Mock()

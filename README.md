@@ -23,17 +23,17 @@ Found a bug? [Open an issue](https://github.com/MongLong0214/logic-pro-mcp/issue
 
 | Item | Value |
 |------|-------|
-| Server version | 3.24.0 (`ServerConfig.serverVersion`) |
+| Server version | 3.25.0 (`ServerConfig.serverVersion`), not yet published |
 | Release state | **Current published stable**: [`v3.24.0`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.24.0) (Homebrew, MCP registry, GitHub) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Logic Pro Creator Studio (`com.apple.mobilelogic`) is supported; not yet qualified on a Creator Studio host (verification pending). We have no Creator Studio here: [help us test it](https://github.com/MongLong0214/logic-pro-mcp/issues/2048) |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
 | Architecture | Release package is universal (`arm64` and `x86_64`, `LogicProMCP-macOS-universal.tar.gz`) |
 | Source build | Swift 6 toolchain (`swift-tools-version: 6.0`) |
-| Surface | All 10 tools, 19 resources, 12 templates; 164 registered operations |
+| Surface | All 10 tools, 19 resources, 12 templates; 167 registered operations |
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.24.0` is the current published stable on Homebrew, the MCP registry and GitHub. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.24.0 installer line is also in [docs/SETUP.md](docs/SETUP.md).
+`v3.24.0` is the current published stable on Homebrew, the MCP registry and GitHub. The source is at 3.25.0, which is not published yet. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.24.0 installer line is also in [docs/SETUP.md](docs/SETUP.md).
 
 ## Install
 
@@ -72,17 +72,32 @@ By default the installer also registers the server with Claude Code and fails if
 
 ### Verify the downloaded release
 
-Use a trusted checkout that contains the release tag. Set `VERSION` to the release tag (including the `v`) and `TAG_OBJECT` to its full annotated tag object ID from an independent trusted source. The commit ID and an adjacent checksum cannot substitute for this pin.
+From v3.25.0 on, GitHub attests each of the seven files of a release: a certificate from [Sigstore](https://www.sigstore.dev), kept outside the release, says which workflow of this repository published the file, for which tag and from which commit. Set `VERSION` to the release tag (including the `v`) and check the files with the [GitHub CLI](https://cli.github.com), signed in to any account:
 
 ```bash
 work=$(mktemp -d)
 gh release download "$VERSION" --repo MongLong0214/logic-pro-mcp --dir "$work/assets"
+for file in "$work"/assets/*; do
+  gh attestation verify "$file" --repo MongLong0214/logic-pro-mcp \
+    --signer-workflow MongLong0214/logic-pro-mcp/.github/workflows/release.yml \
+    --source-ref "refs/tags/$VERSION" || echo "NOT VERIFIED: $file"
+done
+```
+
+A file that was changed, or that came from somewhere else, is reported as `NOT VERIFIED`. So is every file of a release before v3.25.0: those have no attestations.
+
+What was tested on Logic Pro is in the release's `QUALIFICATION-SUMMARY.json` ([latest](https://github.com/MongLong0214/logic-pro-mcp/releases/latest/download/QUALIFICATION-SUMMARY.json)). To check it against the tag and the packages, use a checkout that contains the tag:
+
+```bash
+TAG_OBJECT=$(git rev-parse "refs/tags/$VERSION")
 git --no-replace-objects cat-file tag "$TAG_OBJECT" > "$work/tag"
 python3 Scripts/release-verify-candidate.py public --version "$VERSION" \
   --tag-object "$TAG_OBJECT" --tag-file "$work/tag" --directory "$work/assets"
 ```
 
-The verifier reconstructs the ordered release manifest, checks its digest against the pinned tag and compares the executable inside each package with the standalone download. It runs no downloaded code. This verifies the published bytes. It does not authenticate the tag author or independently prove any live test result.
+It checks the files against the digest in the tag, compares the executable inside each package with the standalone download, and prints what the release does and does not claim. It runs no downloaded code. For a release without attestations, take `TAG_OBJECT` from a source you trust instead of from the checkout.
+
+Neither check proves a live test result: those runs are made on the maintainer's Mac. What they cover is in [docs/qualification/SCOPE.md](docs/qualification/SCOPE.md).
 
 ### Build from source
 
@@ -149,13 +164,13 @@ For a source build, set `command` to the absolute path of `.build/release/LogicP
 
 ### Two launches of one server
 
-Claude Desktop can start the same configured server twice (chat and Code/Cowork). Since #1568 only one process reserves the virtual MIDI port group (CoreMIDI, MCU, Key Commands, Scripter); the other keeps its MIDI channels degraded rather than taking a subset of the ports. MIDI endpoints are also created only when a route first needs them, so `logic_system health` reports those channels unavailable until then. A process that lost the reservation does not take over later: stop the competing launch and restart the one you want. No Logic or permission change is needed. Details: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#duplicate-server-launches-and-midi-ownership).
+Claude Desktop can start the same configured server twice (chat and Code/Cowork). Since #1568 only one process reserves the virtual MIDI port group (CoreMIDI, MCU, Key Commands, Scripter); the other keeps its MIDI channels degraded rather than taking a subset of the ports. MIDI endpoints are also created only when a route first needs them, so `logic_system health` reports those channels unavailable until then. After the owner exits, the next MIDI command tries to acquire the ports again. Refused commands are never queued or replayed. Checking health does not start any ports. No Logic or permission change is needed. Details: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#duplicate-server-launches-and-midi-ownership).
 
 ## Permissions
 
 Grant these to the process macOS evaluates for the server, the **TCC principal** that `logic_system permissions` or `LogicProMCP --check-permissions` names when run from your client (the client app, or the `LogicProMCP` binary itself when the client disclaims responsibility), in System Settings, Privacy & Security:
 
-- **Accessibility** (on macOS 27.3 and later, **System & App Protection Override**; the Accessibility pane there cannot add the app. Not verified by the maintainers)
+- **Accessibility** (on macOS 27.3 and later, **System & App Protection Override**; the Accessibility pane there cannot add the app. Confirmed by one user on 27.3.1, not by the maintainers)
 - **Automation** for **Logic Pro** and for **System Events**
 - **PostEvent** (keyboard-event posting). It is checked and reported separately, because the CGEvent paths need it
 
@@ -172,21 +187,25 @@ Other CLI flags (from `LogicProMCP --help`): `--version`, `--help`, `lifecycle <
 
 ### Setup Doctor
 
-`LogicProMCP doctor` is read-only and safe before the server starts. The `--json` form is a stable machine contract (schema logic_pro_mcp_doctor.v5).
+In the app where the problem happened, ask **“Run `logic_system doctor`.”** It checks that app’s server, tells you what Logic answered and suggests one next step. Ask for `report=true` to get Markdown for a bug report. Review it before sharing. Nothing is sent automatically.
+
+If the app cannot connect, use Terminal. Its permissions can differ from the app’s. The JSON output uses schema logic_pro_mcp_doctor.v6 and retains the v5 fields.
 
 ```bash
-LogicProMCP doctor                 # human report
+LogicProMCP doctor                 # first action
+LogicProMCP doctor --report        # shareable Markdown
+LogicProMCP doctor --verbose       # local details, may contain private information
 LogicProMCP doctor --json          # machine contract
 LogicProMCP doctor --strict        # exit codes: 0 ok, 1 failed, 2 manual_action_required, 3 degraded
 LogicProMCP doctor --profile core --client claude-desktop
 LogicProMCP doctor --check-updates # opt-in network lookup for a newer release
 ```
 
-`--profile` is one of `core|mixer|keycmd|legacy-scripter|full`; `--client` is one of `claude-code|claude-desktop|cursor|vscode|terminal|custom`. A check that could not run is reported `skipped` with a reason, never as a pass. Only non-pass checks with a concrete remediation are ordered into `fix_plan`; a failure without one is still shown in the `headline` as a terminal outcome. Illustrative output:
+`--profile` is one of `core|mixer|keycmd|legacy-scripter|full`; `--client` is one of `claude-code|claude-desktop|cursor|vscode|codex|windsurf|zed|terminal|custom`. A check that could not run is reported `skipped` with a reason, never as a pass. Only non-pass checks with a concrete remediation are ordered into `fix_plan`; a failure without one is still shown in the `headline` as a terminal outcome. Illustrative output:
 
 ```jsonc
 {
-  "schema": "logic_pro_mcp_doctor.v5",
+  "schema": "logic_pro_mcp_doctor.v6",
   "doctor_profile": "core",
   "status": "failed",
   "headline": "Terminal outcome [permissions.accessibility]: Accessibility permission is not granted.",
@@ -215,7 +234,7 @@ Ten tools, each taking `{command, params}`. The operation names come from `Opera
 | `logic_mixer` | 20 | volume, pan, master volume, plug-in insert/remove/parameter, verified output, input-bus and Send routing |
 | `logic_plugins` | 12 | verified inventory, host parameter manifest, verified parameter read/write, insert bypass, Channel EQ, parameter-change planning |
 | `logic_midi` | 21 | notes, chords, CC, program change, pitch bend, aftertouch, SysEx, MMC, sequence playback, file import, track export, note reads, virtual ports |
-| `logic_edit` | 19 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, bounce in place, normalize, duplicate, region rename |
+| `logic_edit` | 20 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, region tempo, bounce in place, normalize, duplicate, region rename |
 | `logic_navigate` | 9 | go to bar or marker, marker capture/create/rename/delete, zoom, view toggle |
 | `logic_project` | 23 | new, open, save, save as, close, launch, quit, regions, session inspection and repair, audit, cleanup, guarded export plan/run/resume |
 | `logic_audio` | 5 | read-only audio-file analysis, spectrum, EQ recommendation, spectrum comparison |
@@ -225,7 +244,7 @@ Resources and templates are listed in [docs/API.md](docs/API.md) (all 10 tools, 
 
 ### Live qualification on Logic Pro 13.0.1
 
-The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0.1 (build 7801.111.1), 123 of the 164 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
+The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0.1 (build 7801.111.1), 126 of the 167 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
 
 The native gate and recipe runner check the 41 operations outside the list. Qualification requires passing evidence for the binary under test. New recipe promotions require matching evidence from all ten languages on the same binary and fixture. A parser refusal alone earns no credit. Evidence from earlier Logic versions does not carry over to 13.0.1.
 
@@ -253,7 +272,7 @@ Start with `LogicProMCP doctor` and `LogicProMCP --check-permissions`, then see 
 
 - **Permissions look granted but fail.** Grants belong to the TCC principal that the permission report names: the client app, or the exact LogicProMCP binary when the client disclaims responsibility. After an upgrade or rebuild, remove only entries for binaries no client launches any more, then grant the measured principal again.
 - **Homebrew refuses the tap.** Homebrew 6.0+ needs `brew trust monglong0214/logic-pro-mcp`.
-- **MIDI channels degraded or ports missing.** Usually a second server launch holds the port group; stop the duplicate and restart.
+- **MIDI channels degraded or ports missing.** Usually a second server launch holds the port group; after it exits, send a new MIDI command to retry.
 - **Health says Logic is not ready.** Logic needs to be running with a project open, no blocking dialog, and not sitting at the project chooser.
 - **Key Commands or Scripter operations report `unattended_unavailable`.** Expected: their Logic-side setup cannot be confirmed programmatically.
 
@@ -431,6 +450,7 @@ swift test --no-parallel
 | [docs/API.md](docs/API.md) | All 10 tools, 19 resources, 12 templates, Honest Contract, verified apply-back |
 | [docs/COMMAND-PARAMETERS.md](docs/COMMAND-PARAMETERS.md) | Parameters per command |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Symptoms and fixes |
+| [docs/qualification/SCOPE.md](docs/qualification/SCOPE.md) | What the release check covers, what it does not, and who vouches for it |
 | [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md) | What the live gate does not qualify on Logic 13.0 |
 | [CHANGELOG.md](CHANGELOG.md) | Per-release changes and limits |
 | [SECURITY.md](SECURITY.md) | Installer trust model, vulnerability reporting |

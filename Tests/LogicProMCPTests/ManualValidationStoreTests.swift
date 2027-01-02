@@ -110,7 +110,7 @@ private actor BlockingApprovalSaveProbe {
     let firstTask = Task {
         try await firstStore.approve(.midiKeyCommands, note: nil)
     }
-    await probe.waitUntilEntered()
+    try await waitForEntry(of: firstTask) { await probe.waitUntilEntered() }
     let lockPath = fileURL.appendingPathExtension("lock").path
 
     let secondTask = Task {

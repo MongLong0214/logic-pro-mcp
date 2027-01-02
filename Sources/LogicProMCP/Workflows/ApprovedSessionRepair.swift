@@ -335,14 +335,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
 
     static func unreadAllocationRows(_ rows: [ChannelStripState]) -> [String] {
         rows.compactMap { row in
-            guard let input = row.inputObservation, input.state != .unreadable,
-                  let output = row.outputObservation, output.state == .noSlot
-                    || output.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil,
-                  let evidence = row.sendEvidence, evidence.isComplete, evidence.slots == row.sendSlots,
-                  evidence.slots.allSatisfy({ slot in
-                      slot.state == .observedEmpty || slot.destinationDisplay.flatMap(AuxBus.sendNumber) != nil
-                          || slot.destinationDisplay.flatMap(OutputAssignment.observed(slotLabel:)) != nil
-                  }) else { return row.name ?? "strip #\(row.trackIndex)" }
+            guard let input = row.inputObservation, input.state != .unreadable else {
+                return row.name ?? "strip #\(row.trackIndex)"
+            }
             return nil
         }
     }
@@ -841,16 +836,24 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         let changed = goals.filter { !$0.before.utf8.elementsEqual($0.name.utf8) }
         guard changed.count <= ProjectSessionAudit.maximumApprovedNames else { return nil }
+        // Where the selection is, so that the writer can select its track and come back. Without it the writer
+        // selects nothing, and a plan of one name on any other track was refused (12-31: 0 of 6 on 13.0.1).
         var selectionOrigin: AXTrackBinding.Binding?
-        if changed.count > 1 {
-            // Display-name collisions do not retarget these exact physical pairs.
-            // Earlier peer changes still require the adapter's own per-target receipts.
-            guard source.tracks.allSatisfy({ $0.selectionReadback != nil }),
-                  source.tracks.filter({ $0.selectionReadback == true }).count == 1,
-                  let original = source.tracks.first(where: { $0.selectionReadback == true })?.physicalBinding,
-                  source.channelStrips.allSatisfy({ $0.name != nil }) else { return nil }
-            selectionOrigin = original
+        if source.tracks.allSatisfy({ $0.selectionReadback != nil }),
+           source.tracks.filter({ $0.selectionReadback == true }).count == 1,
+           source.channelStrips.allSatisfy({ $0.name != nil }) {
+            selectionOrigin = source.tracks.first(where: { $0.selectionReadback == true })?.physicalBinding
         }
+        // Display-name collisions do not retarget these exact physical pairs.
+        // Earlier peer changes still require the adapter's own per-target receipts.
+        if changed.count > 1 { guard selectionOrigin != nil else { return nil } }
+        // One name needs it only when its track is not the selected one. Beside a route change that task holds the
+        // strip and the selection itself.
+        if let only = changed.first, changed.count == 1,
+           output != nil || send != nil || input != nil || selectionOrigin.map({ only.binding.matches($0) }) == true {
+            selectionOrigin = nil
+        }
+        if changed.isEmpty { selectionOrigin = nil }
         for goal in changed {
             guard FeatureFlags.adr004MutationSaga, policy.mixerVisible == nil,
                   request.domains.contains(.strips) || (request.nameAssociationsOnly && source.freshPopulation?.savedArrangeTypes != nil),
@@ -917,10 +920,20 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private let mixerTask: MixerTask?
     private let nameGoals: [NameGoal]
     private let renameCapture: SessionPopulationObservation.Capture?
-    private let selectionOrigin: AXTrackBinding.Binding?
+    private var selectionOrigin: AXTrackBinding.Binding?
     private var sortTask: SortTask?
     private var renewedHeaders: [String: AXUIElement] = [:]
-    private var sortedOrder: [String]? { sortTask?.policy.expectedOrder }
+    private var saves = 0
+    private var unverifiedStrips: [String] = []
+    private var unverifiedMixer: [String] = []
+
+    func recordUnverifiedMixer(_ routes: [AuxBus.Strip]) {
+        let names = AuxBus.unverified(routes)
+        AuxBus.includeUnverified(names, in: &unverifiedMixer)
+    }
+    private var leftoverStrips: [String] = []
+    private var movedOrder: [String]?
+    private var sortedOrder: [String]? { sortInverseConsumed ? sortTask?.before : (movedOrder ?? sortTask?.policy.expectedOrder) }
     private let outputTask: OutputTask?
     private let sendTask: SendTask?
     private let inputTask: InputTask?
@@ -1008,13 +1021,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return !CFEqual(old.strip, new.strip)
     }
 
-    /// Draw or re-expose the peers through the given read scope and return to the saved layout.
+    private var mixerScroll: SessionPopulationObservation.UIEffects?
+
+    func recordMixerScroll(_ effects: SessionPopulationObservation.UIEffects?) {
+        guard let effects, effects.restoration == "partially_restored" else { return }
+        let before = mixerScroll?.mixerOriginBefore
+        mixerScroll = effects
+        mixerScroll?.mixerOriginBefore = before ?? effects.mixerOriginBefore
+    }
+
+    /// Re-expose the peers. The caller verifies the entire footprint again.
     private func exposeUnreadPeers(_ proof: AccessibilityChannel.HeldSelectionAssociation?,
         restoring geometry: AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry?,
         reference: TargetReference, track: AXTrackBinding.Binding) async -> Bool {
         guard outputPeerReadbackUnavailable, changedNameGoals.isEmpty || peersUndrawn,
               let proof, let geometry else { return false }
-        return await proof.recoverMixerReadability(restoring: geometry, drawingAll: peersUndrawn,
+        let recovered = await proof.recoverMixerReadability(restoring: geometry, drawingAll: peersUndrawn, allowHorizontalMove: true,
             referenceIsCurrent: { [self] in
                 guard await projectIsCurrent(allowPendingCancellation: true),
                       let target = await registry.resolve(reference), target.kind == .track,
@@ -1023,6 +1045,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }, stoppingWhen: {
                 (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
             })
+        recordMixerScroll(proof.effects)
+        return recovered
     }
     private var outputEffect: AccessibilityChannel.ChangedOutputObservation?
     private var outputRestoredEffect: AccessibilityChannel.ChangedOutputObservation?
@@ -1078,7 +1102,29 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return .init(value: .int(value), evidence: read.summary, read: read)
         }
     }
+    // The saga compares exact scalars. Keep every ref and palette value in that scalar.
+    private static func colorValue(_ values: [TargetReference: Int]) -> Value {
+        let fields = values.map { [$0.key.rawValue, String($0.value)] }.sorted { $0[0] < $1[0] }
+        return .string((try? JSONEncoder().encode(fields)).map { String(decoding: $0, as: UTF8.self) } ?? "")
+    }
+
+    private var changedColors: [TargetReference: ColorGoal] { colorGoals.filter { $0.value.before != $0.value.after } }
+
+    private func colorSample(_ samples: [TargetReference: ObservedState]) -> ObservedState? {
+        var values: [TargetReference: Int] = [:]
+        for ref in changedColors.keys {
+            guard let color = samples[ref]?.value.intValue else { return nil }
+            values[ref] = color
+        }
+        guard !values.isEmpty else { return nil }
+        return .init(read: .init(readSource: .savedTrackColor, provenance: .liveIndependent, trackIndex: nil,
+            projectReference: projectRef.rawValue, field: "color", observed: Self.colorValue(values),
+            sampledAt: ISO8601DateFormatter.cacheFormatter.string(from: Date())))
+    }
+
     private let colorGoals: [TargetReference: ColorGoal]
+    private let layoutRowIDs: [String: String]
+    private var selectionMoved = false
     private var writtenColors = Set<TargetReference>()
     private var savedDigest: String?
     private var orderedBatch: ExactTrackNameAdapter.OrderedBatch?
@@ -1100,7 +1146,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private init(plan: SagaPlan, projectRef: TargetReference, document: String,
                  mixerTask: MixerTask? = nil, nameGoals: [NameGoal] = [],
                  renameCapture: SessionPopulationObservation.Capture? = nil,
-                 selectionOrigin: AXTrackBinding.Binding? = nil, colorGoals: [TargetReference: ColorGoal] = [:], cacheProjectEpoch: UInt64,
+                 selectionOrigin: AXTrackBinding.Binding? = nil, colorGoals: [TargetReference: ColorGoal] = [:], layoutRowIDs: [String: String] = [:], cacheProjectEpoch: UInt64,
                  sortTask: SortTask? = nil,
                  outputTask: OutputTask? = nil,
                  sendTask: SendTask? = nil,
@@ -1113,6 +1159,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         self.renameCapture = renameCapture
         self.selectionOrigin = selectionOrigin
         self.colorGoals = colorGoals
+        self.layoutRowIDs = layoutRowIDs
         self.savedDigest = renameCapture?.freshPopulation?.savedArrangeDigest
         self.sortTask = sortTask
         self.outputTask = outputTask
@@ -1136,8 +1183,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               let preview = object["steps"]?.arrayValue,
               object["preview"]?.arrayValue == preview else { return nil }
         let writes = preview.prefix { $0.objectValue?["kind"] == .string("color") }
-        let colors = Array(writes) + (object["color_keeps"]?.arrayValue ?? [])
-        guard colors.isEmpty == !id.hasPrefix("plan_save_") else { return nil }
+        let changes = writes.flatMap { $0.objectValue?["colors"]?.arrayValue ?? [$0] }
+        let colors = changes + (object["color_keeps"]?.arrayValue ?? [])
+        let layoutRowIDs = object["layout_row_ids"]?.objectValue?.compactMapValues(\.stringValue) ?? [:]
+        guard (colors.isEmpty && layoutRowIDs.isEmpty) == !id.hasPrefix("plan_save_") else { return nil }
         let remainder = preview.dropFirst(writes.count)
         let steps = Array(remainder.prefix { $0.objectValue?["id"]?.stringValue?.hasPrefix("organize_") != true })
         let layout = remainder.dropFirst(steps.count)
@@ -1396,13 +1445,34 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 else { return nil }
                 colorGoals[binding.reference] = ColorGoal(track: physical, index: index, name: binding.descriptor.trackName,
                     reading: reading, before: before, after: after)
-                if before == after { continue }
-                colorSteps.append(.init(operationID: .tracksSetColorVerified, targetRef: binding.reference,
-                    params: ["color": .int(after)], expectedInverse: .init(operationID: .tracksSetColorVerified, valueParameter: "color")))
+            }
+            let changedColors = colorGoals.filter { $0.value.before != $0.value.after }
+            if let first = changedColors.min(by: { $0.value.index < $1.value.index }) {
+                colorSteps.append(.init(operationID: .tracksSetColorVerified, targetRef: first.key,
+                    params: ["color": Self.colorValue(changedColors.mapValues(\.after))],
+                    expectedInverse: .init(operationID: .tracksSetColorVerified, valueParameter: "color")))
+            }
+            // Rebuilt headers alone cannot distinguish twins. Require a saved
+            // row for each twin and consent to verify the resulting order.
+            if !layout.isEmpty {
+                let twins = Dictionary(grouping: renameCapture.tracks, by: \.name).values.filter { $0.count > 1 }
+                for group in twins {
+                    for row in group {
+                        guard let ref = renameCapture.issued?.byTrackIndex[row.id],
+                              object["save"] == .bool(true), layoutRowIDs[ref.rawValue] != nil else { return nil }
+                    }
+                }
             }
             for raw in layout {
                 guard let row = raw.objectValue else { return nil }
-                if row["kind"] == .string("sort"), row["inverse_criterion"] == .string("audio_channel"),
+                if row["kind"] == .string("move"), let tracks = row["tracks"], let anchor = tracks.arrayValue?.first?.stringValue,
+                   let before = row["before"]?.arrayValue?.compactMap(\.stringValue),
+                   let after = row["after"]?.arrayValue?.compactMap(\.stringValue),
+                   let old = sortOrderValue(before), let new = sortOrderValue(after) {
+                    sagaSteps.append(.init(operationID: .tracksStack, targetRef: TargetReference(rawValue: anchor),
+                        params: ["via": .string("temporary_folder"), "tracks": tracks, "before": old, "after": new, "grouped": new],
+                        expectedInverse: .init(operationID: .tracksStack, valueParameter: "grouped")))
+                } else if row["kind"] == .string("sort"), row["inverse_criterion"] == .string("audio_channel"),
                    renameCapture.freshPopulation?.audioOrder == true,
                    let order = row["after"]?.arrayValue?.compactMap(\.stringValue),
                    let after = sortOrderValue(order) {
@@ -1412,8 +1482,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 } else {
                     guard let members = row["members"], let first = members.arrayValue?.first?.stringValue,
                           let kind = row["stack"] else { return nil }
+                    var params: [String: Value] = ["members": members, "kind": kind, "grouped": .bool(true)]
+                    params["name"] = row["name"]
                     sagaSteps.append(.init(operationID: .tracksStack, targetRef: TargetReference(rawValue: first),
-                        params: ["members": members, "kind": kind, "grouped": .bool(true)],
+                        params: params,
                         expectedInverse: .init(operationID: .tracksStack, valueParameter: "grouped")))
                 }
             }
@@ -1421,7 +1493,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 idempotencyKey: key, canonicalPlanID: id, canonicalDigest: digest,
                 canonicalStepIDs: preview.compactMap { $0.objectValue?["id"]?.stringValue })
             return .init(plan: saga, projectRef: issued, document: captured.document, nameGoals: goals,
-                renameCapture: renameCapture, selectionOrigin: origin, colorGoals: colorGoals,
+                renameCapture: renameCapture, selectionOrigin: origin, colorGoals: colorGoals, layoutRowIDs: layoutRowIDs,
                 cacheProjectEpoch: source.capture.projectEpoch, outputTask: captured.output, sendTask: captured.send, inputTask: captured.input,
                 registryProjectEpoch: targetSnapshot.projectEpoch, cache: cache, registry: registry, journal: journal)
         }
@@ -1466,9 +1538,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                         == step.params.filter { $0.key != step.expectedInverse.valueParameter }
             }
         }
-        if step.operationID == .tracksSetColorVerified, let ref = step.targetRef, let goal = colorGoals[ref] {
+        if step.operationID == .tracksSetColorVerified, let ref = step.targetRef, changedColors[ref] != nil {
             return step.expectedInverse.operationID == .tracksSetColorVerified && step.expectedInverse.valueParameter == "color"
-                && Set(step.params.keys) == ["color"] && [goal.before, goal.after].contains(step.params["color"]?.intValue ?? -1)
+                && Set(step.params.keys) == ["color"] && plan.steps.contains { $0.operationID == step.operationID && $0.targetRef == ref }
+                && (step.params["color"] == Self.colorValue(changedColors.mapValues(\.before))
+                    || step.params["color"] == Self.colorValue(changedColors.mapValues(\.after)))
         }
         if inputTask != nil, step.operationID == .mixerSetInputBusVerified { return plan.steps.contains(step) }
         if sendTask != nil, step.operationID == .mixerSetSendOutputVerified { return plan.steps.contains(step) }
@@ -2402,6 +2476,17 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return ExactTrackNameAdapter.nameIndex(origin) == index
     }
 
+    /// The same, for a check that comes right after a name was written: Logic redraws the row it gives the selection
+    /// back to. One look at the wrong moment undid 61 finished steps of 64 (12-31, 60 tracks). Reads only.
+    static func originalSelectionSettles(_ held: () -> Bool) async -> Bool {
+        for _ in 0..<12 {
+            if held() { return true }
+            guard ExactTrackNameAdapter.operationPermitted(),
+                  (try? await Task.sleep(for: .milliseconds(50))) != nil else { return false }
+        }
+        return held()
+    }
+
     private func nameAction(_ goal: NameGoal) -> ExactTrackNameAdapter.Action {
         .init(projectReference: projectRef, targetReference: goal.reference,
             expectedBefore: goal.before, desiredAfter: goal.name)
@@ -2413,7 +2498,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return false
         }
         if sortTask != nil, !(await sortRegistryHeld()) { return false }
-        guard let target = await registry.resolve(allocationProject ?? sortProject ?? projectRef), target.kind == .project,
+        guard let target = await registry.resolve(allocationProject ?? restoredProject ?? sortProject ?? projectRef), target.kind == .project,
               target.projectEpoch == registryProjectEpoch,
               let url = URL(string: document), url.isFileURL,
               url.host == nil || url.host == "" || url.host == "localhost",
@@ -2470,7 +2555,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return .string(json)
     }
 
-    private func sortReading() -> (rows: [TrackState], order: [String])? {
+    private func sortReading(verifiedOrder: [String]? = nil) -> (rows: [TrackState], order: [String])? {
         guard let sort = sortTask, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
         let binding = sort.binding, runtime = binding.runtime
         func scopeHeld() -> Bool {
@@ -2500,9 +2585,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard scopeHeld(), case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: binding.window, runtime: runtime),
               recordContradictions(headers: headers, rows: nil),
               headers.count == sort.rows.count,
-              sort.rows.allSatisfy({ row in row.physicalBinding.map { original in
-                  headers.filter { CFEqual($0, original.header) }.count == 1
-              } == true }),
+              headers.allSatisfy({ header in headers.filter { CFEqual($0, header) }.count == 1 }),
               (AXLogicProElements.hiddenTrackViewRead(headers: headers, in: binding.window, runtime: runtime)?.shown == true
                 || renameCapture?.freshPopulation?.audioOrder == true),
               let rawRows = AccessibilityChannel.readTrackStates(from: headers, in: binding.window,
@@ -2521,6 +2604,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               CFEqual(transport.record, originalTransport.record),
               case .locale(let locale) = AXLogicProElements.logicUILocaleIdentifierRead(runtime: runtime),
               locale == binding.uiLocale else { return nil }
+        // The sort leaf independently verified the complete order. LB-227:
+        // a later read may already see new elements. Before the inverse, only
+        // accept replacements the whole layout read has just identified.
+        let held = sort.rows.allSatisfy { row in
+            row.physicalBinding.map { original in headers.contains { CFEqual($0, original.header) } } == true
+        }
+        let expectedOrder = verifiedOrder ?? sortLeafOrder ?? currentSortOrder
+        if !held {
+            guard renameCapture != nil, orderedBatch != nil else { return nil }
+            if verifiedOrder == nil {
+                guard sortApplied, let expected = expectedOrder,
+                      headers.elementsEqual(expected, by: { header, ref in
+                          renewedHeaders[ref].map { CFEqual(header, $0) } == true
+                      }) else { return nil }
+            }
+        }
         func footprint(_ row: TrackState) -> Data? {
             guard let data = try? JSONEncoder().encode(row),
                   var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
@@ -2535,6 +2634,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             order.append(sort.before[index])
         }
         guard scopeHeld(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
+        guard held || order == expectedOrder else { return nil }
         return (rows, order)
     }
 
@@ -2622,7 +2722,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let afterSnapshot = await registry.currentSnapshot
             guard afterSnapshot.projectEpoch == snapshot.projectEpoch,
                   afterSnapshot.topologyGeneration == snapshot.topologyGeneration + 1,
-                  body?["state"] as? String == "A", let after = sortReading(), after.order == desired,
+                  body?["state"] as? String == "A", let after = sortReading(verifiedOrder: desired), after.order == desired,
                   case .issued(let renewedProject) = await ProjectReferenceIssuance.issue(cached: project,
                     registry: registry, snapshot: afterSnapshot),
                   await TrackReferenceIssuance.issue(for: after.rows, registry: registry, snapshot: afterSnapshot) != nil,
@@ -2675,8 +2775,95 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         targets.insert(projectRef)
         return targets
     }
+    // The deadline can win while a synchronous native read is still in progress.
+    private let stepLock = NSLock()
+    private var currentStep = 0
+
+    func noteStep(_ index: Int) {
+        stepLock.withLock { currentStep = index }
+    }
+
+    func includingStop(_ result: SagaJournal.StoredOutcome) -> SagaJournal.StoredOutcome {
+        guard var body = decodedJSONObject(result.body), body["run"] as? String == "stopped",
+              body["stop_reason"] == nil else { return result }
+        let issue = (body["issues"] as? [[String: Any]])?.first
+        let index = issue?["step_index"] as? Int ?? stepLock.withLock { currentStep }
+        let reason = issue?["reason"] as? String ?? issue?["code"] as? String
+            ?? body["goal_verification_failure"] as? String ?? body["error"] as? String ?? "preflight_failed"
+        SagaWire.describeStop(&body, plan: plan, index: index, reason: reason)
+        return .init(body: HonestContract.jsonString(body), isError: result.isError, auxReceipt: result.auxReceipt)
+    }
+
+    // The first step already reads its own prerequisites before writing. A later
+    // summing stack or Aux must be able to read All before any earlier edit.
+    static func mixerPrerequisite(_ steps: [SagaStep], creatingAux: Bool) -> Int? {
+        steps.indices.dropFirst().first { index in
+            let step = steps[index]
+            return (step.operationID == .tracksStack && step.params["kind"] == .string("summing"))
+                || (creatingAux && step.operationID == .mixerSetOutputVerified)
+        }
+    }
+
+    /// Which reading of the Mixer failed, for the answer.
+    private(set) var mixerPrerequisiteCheck = "project_unread"
+
+    func unreadMixerPrerequisite() async -> Int? {
+        guard let index = Self.mixerPrerequisite(plan.steps, creatingAux: outputTask?.creationBus != nil)
+        else { return nil }
+        noteStep(index)
+        defer { noteStep(0) }
+        let stack = plan.steps[index].operationID == .tracksStack
+        let binding = stack ? renameCapture?.tracks.first?.physicalBinding : outputTask?.pair.track
+        guard let binding, await projectIsCurrent(),
+              AccessibilityChannel.document(of: binding.window, runtime: binding.runtime) == document else { return index }
+        var restoration = AccessibilityChannel.StackRestoration()
+        defer { recordMixerScroll(restoration.scrollEffects) }
+        guard let drawing = await AccessibilityChannel.stackDrawing(binding.runtime, owner: binding.window,
+                  restoration: &restoration, stackRead: stack) else {
+            mixerPrerequisiteCheck = "mixer_unread strips=\(restoration.unreadStrips.count) " + restoration.refusedChecks
+            return index
+        }
+        guard restoration.restored else { mixerPrerequisiteCheck = restoration.refusedChecks; return index }
+        recordUnverifiedMixer(drawing.routes)
+        // Resolve every later stack against the names held before the first rename.
+        for i in plan.steps.indices {
+            let step = plan.steps[i]
+            if step.operationID == .tracksStack, step.params["kind"] == .string("summing") {
+                guard let capture = renameCapture, let issued = capture.issued,
+                      let members = step.params["members"]?.arrayValue else { return i }
+                let names = members.compactMap { member -> String? in
+                    guard let ref = member.stringValue else { return nil }
+                    return capture.tracks.first { issued.byTrackIndex[$0.id]?.rawValue == ref }?.name
+                }
+                guard names.count == members.count,
+                      AccessibilityChannel.commonStackOutput(names: names, routes: drawing.routes) != nil else {
+                    mixerPrerequisiteCheck = "member_output"
+                    return i
+                }
+            } else if step.operationID == .mixerSetOutputVerified, let task = outputTask, let bus = task.creationBus {
+                guard let source = drawing.elements.firstIndex(where: { CFEqual($0, task.pair.strip.strip) }),
+                      AuxBus.allocationReadable(drawing.routes, source: source),
+                      drawing.routes[source].outputAssignment == task.before,
+                      !drawing.routes.contains(where: { $0.inputBus == bus || $0.feeds(bus) }) else {
+                    mixerPrerequisiteCheck = "aux_source_or_bus"
+                    return i
+                }
+            }
+        }
+        guard await projectIsCurrent(),
+              AccessibilityChannel.document(of: binding.window, runtime: binding.runtime) == document else {
+            mixerPrerequisiteCheck = "project_changed"
+            return index
+        }
+        // Names, order and routes may change in this plan. The step reads again.
+        return nil
+    }
+
     private var verifiedMixer: AuxBus.Drawing?
     private var createdStacks = Set<String>()
+    private var originalStacks: [SavedTrackRail.Row]?
+    private var originalKinds: [TrackStackKind?]?
+    private var beforeGather: [TargetReference: [String]] = [:]
     /// The whole list as the final layout check read it, with the rows of closed stacks.
     private var finalStructure: TrackStackStructure?
     private var folderReceipts: [TargetReference: UUID] = [:]
@@ -2693,19 +2880,20 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         nameGoals.first(where: { $0.reference == ref })?.name ?? row.name
     }
 
-    private func readLayout() -> LayoutRead? {
-        func unread(_ why: String) -> LayoutRead? {
+    private func readLayout(renewing: Bool = false, onRefusal: (String) -> Void = { _ in }) -> LayoutRead? {
+        func unread(_ code: String, _ why: String) -> LayoutRead? {
+            onRefusal(code)
             Log.info("Layout not read: \(why)", subsystem: "saga")
             return nil
         }
         guard let capture = renameCapture, let issued = capture.issued,
               let first = capture.tracks.first?.physicalBinding,
-              ExactTrackNameAdapter.operationPermitted() else { return unread("operation ended") }
+              ExactTrackNameAdapter.operationPermitted() else { return unread("layout_operation", "operation ended") }
         let surface = AXTrackStackSurface(runtime: first.runtime, project: (first.window, document))
         let live: TrackStackStructure
-        switch TrackStackEngine.readStructure(surface) {
+        switch TrackStackEngine.readStructure(surface, refreshingHeaders: renewing) {
         case .success(let structure): live = structure
-        case .failure(let failure): return unread("structure \(failure)")
+        case .failure(let failure): return unread("layout_structure", "structure \(failure)")
         }
         func held(_ row: TrackState) -> AXUIElement? {
             issued.byTrackIndex[row.id].flatMap { renewedHeaders[$0.rawValue] } ?? row.physicalBinding?.header
@@ -2715,40 +2903,63 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         // shows its track's approved name; otherwise the row is the one track with the row's name. The caller compares
         // the order of the whole list.
         let names = capture.tracks.map { row in issued.byTrackIndex[row.id].map { expectedName(row, $0) } ?? row.name }
-        func track(of row: TrackStackRow, header: AXUIElement) -> Int? {
+        let expectedOrder = sortedOrder ?? capture.tracks.compactMap { issued.byTrackIndex[$0.id]?.rawValue }
+        func track(of row: TrackStackRow, header: AXUIElement, at offset: Int) -> Int? {
             let same = names.indices.filter { names[$0].utf8.elementsEqual(row.name.utf8) }
+            if layoutChanged, same.count > 1 {
+                guard expectedOrder.indices.contains(offset) else { return nil }
+                return same.first { issued.byTrackIndex[capture.tracks[$0].id]?.rawValue == expectedOrder[offset] }
+            }
             let element = capture.tracks.firstIndex { held($0).map { CFEqual($0, header) } == true }
-            guard layoutChanged, element.map({ !same.contains($0) }) ?? true else { return element }
+            if renewing && !layoutChanged, let element { return element }
+            guard layoutChanged || renewing, element.map({ !same.contains($0) }) ?? true else { return element }
             return same.count == 1 ? same[0] : nil
         }
         var order: [String] = [], entries: [String: Int] = [:], groups: [String: TrackStackNode] = [:]
-        for (position, entry) in live.entries.enumerated() where entry.row.isStackHeader != true {
+        // Preserve the original subtrees, including children that had no visible reference.
+        let oldHeaders = Set(capture.tracks.filter { $0.isStackHeader == true }.map(\.name))
+        var old: [SavedTrackRail.Row] = []
+        var oldParent = false, oldPositions = Set<Int>()
+        for (position, entry) in live.entries.enumerated() {
+            if entry.depth == 0 { oldParent = entry.row.isStackHeader == true && oldHeaders.contains(entry.row.name) }
+            if oldParent {
+                oldPositions.insert(position)
+                old.append(.init(name: entry.row.name, isStackHeader: entry.row.isStackHeader,
+                                 collapsed: entry.row.collapsed, depth: entry.depth))
+                if entry.visibleIndex == nil { continue }
+            } else if entry.row.isStackHeader == true { continue }
             guard let binding = entry.row.binding, binding.document == document, CFEqual(binding.window, first.window),
-                  let i = track(of: entry.row, header: binding.header), let ref = issued.byTrackIndex[capture.tracks[i].id], entries[ref.rawValue] == nil,
-                  entry.row.isStackHeader == false else { return unread("row \(position) is none of the held rows") }
+                  let i = track(of: entry.row, header: binding.header, at: order.count), let ref = issued.byTrackIndex[capture.tracks[i].id], entries[ref.rawValue] == nil,
+                  entry.row.isStackHeader == capture.tracks[i].isStackHeader else { return unread("layout_header", "row \(position) is none of the held rows") }
             guard entry.row.name.utf8.elementsEqual(expectedName(capture.tracks[i], ref).utf8) else {
-                return unread("row \(position) has another name")
+                return unread("layout_name", "row \(position) has another name")
             }
             entries[ref.rawValue] = position
             order.append(ref.rawValue)
-            if layoutChanged { renewedHeaders[ref.rawValue] = binding.header }
+            if layoutChanged || renewing { renewedHeaders[ref.rawValue] = binding.header }
         }
-        guard order.count == capture.tracks.count else { return unread("rows \(order.count) of \(capture.tracks.count)") }
-        for node in live.stacks {
+        guard order.count == capture.tracks.count else { return unread("layout_count", "rows \(order.count) of \(capture.tracks.count)") }
+        let kinds = live.stacks.filter { oldPositions.contains($0.position) }.map(\.kind)
+        guard originalStacks == nil || (originalStacks == old && originalKinds == kinds) else {
+            return unread("existing_stack", "existing stack changed")
+        }
+        for node in live.stacks where !oldPositions.contains(node.position) {
             guard let goal = layoutSteps.first(where: { step in
                 guard step.operationID == .tracksStack, let refs = step.params["members"]?.arrayValue else { return false }
+                if let name = step.params["name"]?.stringValue, !node.header.utf8.elementsEqual(name.utf8) { return false }
                 return refs.compactMap { $0.stringValue.flatMap { entries[$0] } } == node.members
                     && refs.count == node.members.count && step.params["kind"]?.stringValue == node.kind?.rawValue
             }), let key = goal.targetRef?.rawValue, groups[key] == nil else {
-                return unread("a stack of \(node.members.count) with kind \(node.kind?.rawValue ?? "unread") is not in the plan")
+                return unread("unexpected_stack", "a stack of \(node.members.count) with kind \(node.kind?.rawValue ?? "unread") is not in the plan")
             }
             groups[key] = node
         }
+        if originalStacks == nil { originalStacks = old; originalKinds = kinds }
         return LayoutRead(surface: surface, structure: live, order: order, entries: entries, groups: groups)
     }
 
     private func layoutObservation(_ step: SagaStep, order: [String], groups: [String: TrackStackNode]) -> ObservedState {
-        let sorting = step.operationID == .tracksSortVerified
+        let sorting = step.operationID == .tracksSortVerified || step.params["via"] == .string("temporary_folder")
         let value: Value = sorting ? (Self.sortOrderValue(order) ?? .null) : .bool(groups[step.targetRef?.rawValue ?? ""] != nil)
         let read = SagaReadEvidence(readSource: .axTrackOrder, provenance: .liveIndependent, trackIndex: nil,
             projectReference: projectRef.rawValue, field: step.expectedInverse.valueParameter, observed: value,
@@ -2791,23 +3002,57 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let result = await performSort(step, router: router)
             layoutChanged = sortAttempted
             layoutSnapshot = await registry.currentSnapshot
+            if !forward, toolResultIsVerified(result) { await layoutReturned(router) }
             return result
         }
         let order = sortedOrder ?? original
         guard current.order == order else { return refuse() }
         let result: ChannelResult
-        if forward {
+        if step.params["via"] == .string("temporary_folder") {
+            guard current.groups.isEmpty, Self.sortOrderValue(order) == step.params[forward ? "before" : "after"],
+                  step.params["grouped"] == step.params[forward ? "after" : "before"],
+                  let text = step.params["grouped"]?.stringValue,
+                  let desired = try? JSONDecoder().decode([String].self, from: Data(text.utf8)),
+                  let owner = current.surface.project?.owner,
+                  let watch = AccessibilityChannel.PanelWatch(owner: owner, runtime: current.surface.runtime, kind: .stack)
+            else { return refuse() }
+            var surface = current.surface
+            surface.watch = watch
+            let indices = desired.compactMap { order.firstIndex(of: $0) }
+            result = TrackStackEngine.move(surface, from: current.structure.entries.filter { $0.visibleIndex != nil }.map(\.row),
+                                           to: indices, preservingStacks: true)
+            if let strips = decodedJSONObject(result.message)?["leftover_strips"] as? [String] {
+                leftoverStrips.append(contentsOf: strips)
+            }
+            if channelResultIsVerified(result) { movedOrder = desired }
+        } else if forward {
             guard current.groups[ref.rawValue] == nil, let members = step.params["members"]?.arrayValue,
-                  let kind = step.params["kind"]?.stringValue, let first = order.firstIndex(of: ref.rawValue),
-                  order.dropFirst(first).prefix(members.count).map(Value.string) == members else { return refuse() }
+                  let kind = step.params["kind"]?.stringValue else { return refuse() }
+            let refs = members.compactMap(\.stringValue)
+            guard refs.first == ref.rawValue, order.filter(refs.contains) == refs,
+                  refs.allSatisfy({ key in
+                      guard let position = current.entries[key] else { return false }
+                      let entry = current.structure.entries[position]
+                      return entry.parent == nil && entry.row.isStackHeader == false
+                  }) else { return refuse() }
             let entries = current.structure.entries
             let indices = members.compactMap { $0.stringValue.flatMap { current.entries[$0] } }.compactMap { entries[$0].visibleIndex }
             guard indices.count == members.count, let runtime = capture.tracks.first?.physicalBinding?.runtime else { return refuse() }
             let previous = verifiedMixer
             if kind == "summing" { verifiedMixer = nil }
-            result = await AccessibilityChannel.trackStack(params: ["action": "create", "kind": kind,
-                "indices": indices.map(String.init).joined(separator: ",")], runtime: runtime,
+            var params = ["action": "create", "kind": kind, "indices": indices.map(String.init).joined(separator: ",")]
+            params["name"] = step.params["name"]?.stringValue
+            result = await AccessibilityChannel.trackStack(params: params, runtime: runtime, rename: { index, name in
+                let selection = await ControlSelection.$selectingForRename.withValue(true) {
+                    await router.route(operation: "track.select", params: ["index": String(index)])
+                }
+                guard channelResultIsVerified(selection) else { return false }
+                return await ControlSelection.$pressedTrack.withValue(index) {
+                    channelResultIsVerified(await router.route(operation: "track.rename", params: ["index": String(index), "name": name]))
+                }
+            },
                 approvedRows: entries.filter { $0.visibleIndex != nil }.map(\.row), priorMixer: previous,
+                reportScroll: recordMixerScroll,
                 verifiedMixer: { [self] drawing in self.verifiedMixer = drawing })
             if kind == "summing", verifiedMixer == nil {
                 if decodedJSONObject(result.message)?["write_attempted"] as? Bool == false {
@@ -2820,6 +3065,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                              "observed": result.message]), isError: true)
             }
             if channelResultIsVerified(result) {
+                beforeGather[ref] = order
+                movedOrder = TrackStackEngine.gathered(order, pass: refs)
                 createdStacks.insert(ref.rawValue)
             }
             if channelResultIsVerified(result), let raw = decodedJSONObject(result.message)?["folder_receipt"] as? String {
@@ -2828,10 +3075,19 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         } else {
             guard let receipt = folderReceipts[ref], let node = current.groups[ref.rawValue],
                   let index = current.structure.entries[node.position].visibleIndex else { return refuse() }
-            result = TrackStackEngine.flatten(current.surface, index: index, compensating: receipt)
+            guard let owner = current.surface.project?.owner,
+                  let watch = AccessibilityChannel.PanelWatch(owner: owner, runtime: current.surface.runtime, kind: .stack)
+            else { return refuse() }
+            var surface = current.surface
+            surface.watch = watch
+            result = TrackStackEngine.flatten(surface, index: index, compensating: receipt)
             if channelResultIsVerified(result) {
+                movedOrder = beforeGather.removeValue(forKey: ref)
                 createdStacks.remove(ref.rawValue)
             }
+        }
+        if step.params["kind"] != .string("summing") {
+            unverifiedStrips += decodedJSONObject(result.message)?["unverified_strips"] as? [String] ?? []
         }
         if channelResultIsVerified(result) || decodedJSONObject(result.message)?["write_attempted"] as? Bool == true {
             layoutChanged = true
@@ -2844,60 +3100,286 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 sortSnapshot = snapshot
                 sortProject = project
             }
+            if !forward, channelResultIsVerified(result) { await layoutReturned(router) }
         }
         return toolTextResultTreatingUnverifiedAsError(result)
     }
 
-    private var retainedColorSamples: [TargetReference: ObservedState] = [:]
-
-    private func colorReader(_ goal: ColorGoal, batch: ExactTrackNameAdapter.OrderedBatch) -> SavedTrackColor.Reader? {
-        guard let capture = renameCapture, batch.pairs.indices.contains(goal.index),
-              capture.tracks.count == batch.pairs.count else { return nil }
-        let pair = batch.pairs[goal.index]
-        let names = Dictionary(uniqueKeysWithValues: capture.tracks.enumerated().map { ($0.offset, $0.element.name) })
-        return SavedTrackColor.Reader(document: SavedTrackColor.Reader.live.document, names: {
-            // Clean document + exact saved generation cover peers. A fresh
-            // identity rail and the live target still have to agree on every read.
-            guard batch.heldHeaders(for: goal.track) != nil, batch.holds(pair),
-                  batch.headerMatches(pair, allowed: [goal.name]) else { return nil }
-            return names
-        })
+    private struct RestoredName {
+        let index: Int
+        let track: TargetReference
+        let strip: TargetReference
     }
+    private var restoredNames: [TargetReference: RestoredName] = [:]
+    private var namesLost: String?
+    private var inspectedLayout = false
+    private var compensationChecks: [Int: String] = [:]
+
+    private func loseNames(_ check: String) {
+        if namesLost == nil { namesLost = check }
+        Log.info("Name batch lost: \(check)", subsystem: "ax")
+    }
+
+    private func recordCheck(_ step: SagaStep, _ check: String) {
+        guard let index = plan.steps.firstIndex(where: {
+            $0.operationID == step.operationID && $0.targetRef == step.targetRef &&
+                $0.expectedInverse == step.expectedInverse
+        }) else { return }
+        compensationChecks[index] = check.lowercased().replacingOccurrences(of: " ", with: "_")
+    }
+
+    private func layoutReturned(_ router: ChannelRouter) async {
+        guard createdStacks.isEmpty, !sortAttempted || sortInverseConsumed,
+              let capture = renameCapture, let issued = capture.issued else { return }
+        let original = capture.tracks.compactMap { issued.byTrackIndex[$0.id]?.rawValue }
+        guard sortedOrder == nil || sortedOrder == original else { return }
+        await renewColorTargets(router)
+        guard !ownedNameEffects.isEmpty else { return }
+        await renewBatch(capture, issued: issued, original: original)
+    }
+
+    // The layout reader itself presses and restores disclosures. On the first
+    // inverse after a refusal, renew only a changed census, without selecting.
+    private func recoverInspectedLayout(_ batch: ExactTrackNameAdapter.OrderedBatch) async {
+        inspectedLayout = false
+        var redraw = batch.redrawCheck()
+        if redraw == nil, let origin = selectionOrigin, !batch.exclusive(origin) {
+            guard !(await Self.originalSelectionSettles({ batch.exclusive(origin) })) else { return }
+            redraw = batch.redrawCheck()
+            if redraw == nil { return loseNames("origin_selection") }
+        }
+        guard let check = redraw else { return }
+        Log.info("Layout inspection invalidated \(check)", subsystem: "ax")
+        guard let capture = renameCapture, let issued = capture.issued,
+              let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot,
+              await projectIsCurrent(allowPendingCancellation: true) else { return loseNames("capture_snapshot") }
+        layoutSnapshot = snapshot
+        await renewBatch(capture, issued: issued, original: capture.tracks.compactMap { issued.byTrackIndex[$0.id]?.rawValue })
+    }
+
+    private func renewBatch(_ capture: SessionPopulationObservation.Capture, issued: IssuedTrackReferences,
+                            original: [String]) async {
+        func refuse(_ check: String) { loseNames(check) }
+        guard let batch = orderedBatch else { return refuse("ordered_batch") }
+        guard let originIndex = capture.tracks.firstIndex(where: { $0.selectionReadback == true }) else {
+            return refuse("selection_origin")
+        }
+        guard let snapshot = layoutSnapshot, await registry.currentSnapshot == snapshot else { return refuse("snapshot") }
+        guard snapshot.projectEpoch == registryProjectEpoch, await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
+              let path = capture.project.filePath,
+              await cache.getProject().filePath?.utf8.elementsEqual(path.utf8) == true else { return refuse("project") }
+        guard let live = readLayout(renewing: true, onRefusal: refuse) else { return }
+        guard live.groups.isEmpty, live.order == original else { return refuse("original_order_or_groups") }
+        let headers = live.order.compactMap { renewedHeaders[$0] }
+        var written: [Int: (track: String, strip: String)] = [:]
+        for goal in changedNameGoals {
+            guard let i = live.order.firstIndex(of: goal.reference.rawValue),
+                  let proof = nameExecutions[goal.reference]?.inverse,
+                  let effect = ExactTrackNameAdapter.recordedNameEffect(proof),
+                  effect.trackName.utf8.elementsEqual(goal.name.utf8), effect.matches(batch.pairs[i])
+            else { return refuse("original name receipt") }
+            written[i] = (effect.trackName, effect.stripName)
+        }
+        guard let current = batch.renewed(capture, restoredHeaders: headers, written: written,
+                                          onRefusal: refuse) else { return }
+        let origin = current.pairs[originIndex].track
+        if !layoutChanged {
+            guard await Self.originalSelectionSettles({ current.exclusive(origin) }) else { return refuse("origin_selection") }
+        }
+        var rows = capture.tracks
+        for i in rows.indices {
+            rows[i].physicalBinding = current.pairs[i].track
+            rows[i].name = written[i]?.track ?? rows[i].name
+        }
+        // Issuing a partially redrawn rail retires even the surviving headers'
+        // old population. Check the writer's receipts before that happens.
+        var rebindings: [Int: ExactTrackNameAdapter.Rebinding] = [:]
+        for i in written.keys {
+            guard let ref = issued.byTrackIndex[rows[i].id], let proof = nameExecutions[ref]?.inverse,
+                  let bind = ExactTrackNameAdapter.rebinding(proof, from: batch, to: current, index: i,
+                      rows: rows, origin: origin, snapshot: snapshot) else { return refuse("name_receipt_at_\(i)") }
+            rebindings[i] = bind
+        }
+        guard case .issued(let project) = await ProjectReferenceIssuance.issue(cached: capture.project,
+                  registry: registry, snapshot: snapshot),
+              let tracks = await TrackReferenceIssuance.issue(for: rows, registry: registry, snapshot: snapshot),
+              let strips = await SessionPopulationObservation.issueMixerReferences(current.strips,
+                  registry: registry, snapshot: snapshot, stoppingWhen: { !ExactTrackNameAdapter.operationPermitted() })
+        else { return refuse("registry issuance") }
+        var executions = nameExecutions
+        var references: [TargetReference: RestoredName] = [:]
+        for (i, bind) in rebindings {
+            guard let ref = issued.byTrackIndex[rows[i].id], let target = tracks.byRow[i], let strip = strips[i]
+            else { return refuse("issued_pair_at_\(i)") }
+            executions[ref]?.inverse = bind(project, target, strip)
+            references[ref] = RestoredName(index: i, track: target, strip: strip)
+        }
+        guard await registry.currentSnapshot == snapshot else { return refuse("closing_snapshot") }
+        guard current.originalOwnersHeld(origin) else { return refuse("closing_owners") }
+        // Flatten may leave both former members selected.
+        guard current.exclusive(origin) || layoutChanged && current.select(origin, permitting: {
+            current.originalOwnersHeld(origin)
+        }, willWrite: { self.selectionMoved = true }) else { return refuse("origin selection") }
+        // The registry reuses the saved-color references for the same physical
+        // rows. Each verified inverse rebinds its reference to the restored name.
+        restoredProject = project
+        if !layoutChanged { restoredTracks = tracks }
+        orderedBatch = current
+        selectionOrigin = origin
+        nameExecutions = executions
+        restoredNames = references
+    }
+
+    private var restoredProject: TargetReference?
+    private var restoredTracks: IssuedTrackReferences?
+
+    static func restoredReferences(project: ProjectInfo, rows: [TrackState], saved: SavedTrackColor.Snapshot,
+                                   identities: [Int: String], registry: TargetRegistry, snapshot: TargetRegistrySnapshot)
+        async -> (TargetReference, IssuedTrackReferences)? {
+        guard rows.count == saved.rail.count,
+              rows.allSatisfy({ $0.physicalBinding != nil }),
+              zip(rows, saved.rail).allSatisfy({ $0.name.utf8.elementsEqual($1.name.utf8) }),
+              identities.allSatisfy({ saved.reading($0.key).row_uuid == $0.value }),
+              case .issued(let projectRef) = await ProjectReferenceIssuance.issue(cached: project, registry: registry, snapshot: snapshot),
+              let tracks = await TrackReferenceIssuance.issue(for: rows, registry: registry, snapshot: snapshot),
+              await registry.currentSnapshot == snapshot else { return nil }
+        return (projectRef, tracks)
+    }
+
+    // Flatten retires the captured rail and can leave both former members selected.
+    // Only the complete original order can authorize the saved color inverse.
+    private func renewColorTargets(_ router: ChannelRouter) async {
+        guard !writtenColors.isEmpty, createdStacks.isEmpty, let capture = renameCapture,
+              let path = capture.project.filePath, let snapshot = layoutSnapshot,
+              await registry.currentSnapshot == snapshot, snapshot.projectEpoch == registryProjectEpoch,
+              await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
+              await cache.getProject().filePath?.utf8.elementsEqual(path.utf8) == true,
+              let live = readLayout(), live.groups.isEmpty,
+              live.order == capture.tracks.compactMap({ capture.issued?.byTrackIndex[$0.id]?.rawValue }),
+              let digest = savedDigest, let origin = selectionOrigin else { return }
+        if SavedTrackColor.Reader.live.document()?.modified == true {
+            (savedDuringUndo, savedDigest) = await Self.restoredColorDigest(path: path, expected: digest, reader: .live,
+                save: OfflineProjectEditor.Session.live(router: router).save) { saved in
+                colorGoals.allSatisfy { $0.value.observed(saved)?.value == .int($0.value.after) }
+            }
+            if savedDuringUndo { saves += 1 }
+        }
+        guard let restored = readLayout(), restored.order == live.order, restored.groups.isEmpty else { return }
+        let headers = restored.order.compactMap { renewedHeaders[$0] }
+        guard headers.count == capture.tracks.count,
+              let saved = try? SavedTrackColor.Reader.live.read(path), saved.sha == savedDigest,
+              colorGoals.allSatisfy({ $0.value.observed(saved)?.value == .int($0.value.after) }),
+              let rows = AccessibilityChannel.readTrackStates(from: headers, in: origin.window, runtime: origin.runtime,
+                  readingTypeHelp: false, stoppingWhen: { !ExactTrackNameAdapter.operationPermitted() }).states,
+              let renewed = await Self.restoredReferences(project: capture.project, rows: rows, saved: saved,
+                  identities: Dictionary(uniqueKeysWithValues: colorGoals.values.compactMap { goal in
+                      goal.reading.row_uuid.map { (goal.index, $0) }
+                  }), registry: registry, snapshot: snapshot) else { return }
+        (restoredProject, restoredTracks) = renewed
+    }
+
+    private func colorTargetName(_ ref: TargetReference, _ goal: ColorGoal) -> String {
+        if layoutChanged, let proof = nameExecutions[ref]?.inverse,
+           let effect = ExactTrackNameAdapter.recordedNameEffect(proof) { return effect.trackName }
+        return goal.name
+    }
+
+    private func renewedColorBindings() async -> [Int: AXTrackBinding.Binding]? {
+        guard let restoredTracks, await registry.currentSnapshot == layoutSnapshot else { return nil }
+        var bindings: [Int: AXTrackBinding.Binding] = [:]
+        for (ref, goal) in changedColors {
+            guard restoredTracks.byRow.indices.contains(goal.index), let fresh = restoredTracks.byRow[goal.index],
+                  let current = await registry.resolve(fresh), let track = current.physicalTrack,
+                  let header = renewedHeaders[ref.rawValue], CFEqual(header, track.header),
+                  current.descriptor.trackName.utf8.elementsEqual(colorTargetName(ref, goal).utf8) else { return nil }
+            bindings[goal.index] = track
+        }
+        let indices = bindings.keys.sorted()
+        guard AXTrackBinding.Binding.currentIndices(of: indices.compactMap { bindings[$0] }).compactMap({ $0 }) == indices
+        else { return nil }
+        return bindings
+    }
+
+    private var retainedColorSamples: [TargetReference: ObservedState] = [:]
 
     func performColor(_ step: SagaStep, router: ChannelRouter) async -> CallTool.Result {
         let start = ContinuousClock.now
         defer { logOrganizeTime(step, phase: "write", start: start) }
-        func refused() -> CallTool.Result {
-            toolStateCResult(.staleTargetReference, hint: "The saved color target or original selection changed.",
+        func refused(_ check: String) -> CallTool.Result {
+            if !plan.steps.contains(step) { recordCheck(step, check) }
+            return toolStateCResult(.staleTargetReference, hint: "The saved color target or original selection changed.",
                              extras: ["write_attempted": false])
         }
-        guard supports(step), let ref = step.targetRef, let goal = colorGoals[ref],
-              let batch = orderedBatch, let origin = selectionOrigin, batch.exclusive(origin),
-              let path = renameCapture?.project.filePath, let desired = step.params["color"]?.intValue,
-              let current = await registry.resolve(ref), current.physicalTrack?.matches(goal.track) == true,
-              let digest = savedDigest,
-              await projectIsCurrent(allowPendingCancellation: desired == goal.before && writtenColors.contains(ref)),
-              batch.index(goal.track) == goal.index else { return refused() }
-        let restoring = desired == goal.before
-        guard writtenColors.contains(ref) == restoring else { return refused() }
-        guard let reader = colorReader(goal, batch: batch) else { return refused() }
-        let writer = SavedTrackColor.Writer(reader: reader, select: {
-            batch.exclusive(goal.track) || batch.select(goal.track, permitting: { batch.exclusive(origin) }, willWrite: {})
-        }, selected: { batch.exclusive(goal.track) ? [goal.index] : nil },
+        let goals = changedColors
+        let restoring = step.params["color"] == Self.colorValue(goals.mapValues(\.before))
+        guard supports(step), let batch = orderedBatch, let origin = selectionOrigin,
+              let originIndex = renameCapture?.tracks.firstIndex(where: { $0.selectionReadback == true }),
+              let path = renameCapture?.project.filePath, let digest = savedDigest,
+              writtenColors == (restoring ? Set(goals.keys) : []),
+              await projectIsCurrent(allowPendingCancellation: restoring) else { return refused("color_target") }
+        if layoutChanged {
+            guard restoring, restoredTracks != nil else { return refused("color_references") }
+        } else if !batch.exclusive(origin) { return refused("color_selection") }
+        let needsRenewal = layoutChanged || restoredTracks != nil
+        let renewed = needsRenewal ? await renewedColorBindings() : nil
+        if needsRenewal && renewed == nil { return refused("color_bindings") }
+        var entries: [SavedTrackColor.Writer.Entry] = []
+        for (ref, goal) in goals {
+            if !layoutChanged {
+                let track = renewed?[goal.index] ?? goal.track
+                guard let current = await registry.resolve(restoredTracks?.byRow[goal.index] ?? ref),
+                      current.physicalTrack?.matches(track) == true,
+                      batch.index(track) == goal.index, batch.pairs.indices.contains(goal.index),
+                      batch.holds(batch.pairs[goal.index]), batch.headerMatches(batch.pairs[goal.index], allowed: [goal.name])
+                else { return refused("color_pair") }
+            }
+            entries.append(.init(index: goal.index, name: colorTargetName(ref, goal), binding: goal.reading,
+                expected: restoring ? goal.after : goal.before, color: restoring ? goal.before : goal.after))
+        }
+        let writer = SavedTrackColor.Writer(reader: .live, select: { indices in
+            let surface = AXTrackStackSurface(runtime: origin.runtime, project: (origin.window, origin.document))
+            return surface.select(rows: indices, permittingWrite: {
+                guard ExactTrackNameAdapter.operationPermitted(),
+                      goals.values.allSatisfy({ goal in
+                          if let renewed { return renewed[goal.index]?.currentIndex() == goal.index }
+                          return batch.index(goal.track) == goal.index
+                      }) else { return false }
+                self.selectionMoved = true
+                return true
+            })
+        }, selected: { AXLogicProElements.selectedTrackIndices(runtime: origin.runtime) },
             press: SavedTrackColor.pressSwatch, save: OfflineProjectEditor.Session.live(router: router).save,
             clearRegions: SavedTrackColor.clearRegionSelection)
         let regions = ControlSelection.RegionLoan()
         regions.capture(.production)
-        let outcome = await writer.apply(path: path, index: goal.index, name: goal.name, binding: goal.reading,
-            expected: restoring ? goal.after : goal.before, color: desired, expectedDigest: digest)
-        let returned = batch.exclusive(origin) || (batch.exclusive(goal.track)
-            && batch.select(origin, permitting: { batch.exclusive(goal.track) }, willWrite: {}))
-        let extras = (["write_attempted": outcome.attempted, "observation": outcome.reason,
+        let outcome = await writer.apply(path: path, entries: entries, expectedDigest: digest)
+        saves += outcome.saves
+        // Restoring the selection can itself redraw the origin. Use the same
+        // header-bound selector as the swatches, then renew only after it settles.
+        let returned = (renewed == nil && batch.exclusive(origin)) || (!outcome.lastSelection.isEmpty &&
+            AXTrackStackSurface(runtime: origin.runtime, project: (origin.window, origin.document))
+                .select(rows: [originIndex], permittingWrite: {
+                    ExactTrackNameAdapter.operationPermitted() &&
+                        (renewed != nil || batch.originalOwnersHeld(origin)) &&
+                        AXLogicProElements.selectedTrackIndices(runtime: origin.runtime) == outcome.lastSelection
+                }))
+        if !returned { Log.info("Color batch refused: selection restoration", subsystem: "ax") }
+        let extras = (["write_attempted": outcome.attempted, "observation": outcome.reason, "saves": outcome.saves,
             "selection_restoration": returned ? "restored" : "not_restored"] as [String: Any]).merging(regions.finish()) { _, new in new }
         if outcome.verified, let sha = outcome.digest {
             savedDigest = sha
-            if restoring { writtenColors.remove(ref) } else { writtenColors.insert(ref) }
-            if returned { return toolTextResult(HonestContract.encodeStateA(extras: extras)) }
+            writtenColors = restoring ? [] : Set(goals.keys)
+            if returned {
+                if !restoring {
+                    guard let capture = renameCapture, let current = batch.renewed(capture),
+                          current.exclusive(origin) else {
+                        Log.info("Color batch refused: renewed census or origin selection", subsystem: "ax")
+                        return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras), isError: true)
+                    }
+                    orderedBatch = current
+                }
+                return toolTextResult(HonestContract.encodeStateA(extras: extras))
+            }
         }
         if !outcome.verified { Log.info("Colour step ended: attempted=\(outcome.attempted) \(outcome.reason)", subsystem: "saga") }
         if !outcome.attempted && returned {
@@ -2913,43 +3395,90 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         Log.info("organize_step operation=\(step.operationID.rawValue) phase=\(phase) ms=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
     }
 
-    /// The rows held since the capture. An inverse of a name may use them too, as long as nothing was sorted or stacked
-    /// and the selection is where the batch left it: without them each name took 45 s to go back instead of 0.5 s (#1688).
-    private func batch(for step: SagaStep) -> ExactTrackNameAdapter.OrderedBatch? {
+    private func batch(for step: SagaStep) async -> ExactTrackNameAdapter.OrderedBatch? {
         guard let orderedBatch, !plan.steps.contains(step) else { return orderedBatch }
-        guard step.operationID == .tracksRename, !sortAttempted, !layoutChanged, let origin = selectionOrigin,
-              let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }),
-              orderedBatch.index(goal.binding) != nil, orderedBatch.exclusive(origin) else { return nil }
+        guard step.operationID == .tracksRename else { return nil }
+        func lost(_ check: String) -> ExactTrackNameAdapter.OrderedBatch? {
+            loseNames(check)
+            recordCheck(step, check)
+            return nil
+        }
+        if let namesLost { recordCheck(step, namesLost); return nil }
+        guard let origin = selectionOrigin else { return lost("selection_origin") }
+        guard let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }) else { return lost("name_goal") }
+        if layoutChanged || sortAttempted || !restoredNames.isEmpty {
+            guard restoredNames[goal.reference] != nil else { return lost("restored_reference") }
+        } else if orderedBatch.index(goal.binding) == nil { return lost("header_position") }
+        guard await Self.originalSelectionSettles({ orderedBatch.exclusive(origin) }) else {
+            return lost(orderedBatch.redrawCheck() ?? "origin_selection")
+        }
         return orderedBatch
     }
 
     func readState(_ step: SagaStep) async -> ObservedState? {
+        let inverse = !plan.steps.contains(step)
         let start = ContinuousClock.now
         defer { logOrganizeTime(step, phase: "read", start: start) }
-        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch(for: step)) {
+        if inverse, inspectedLayout, !layoutChanged, !sortAttempted, let orderedBatch,
+           step.operationID == .tracksRename || step.operationID == .tracksSetColorVerified {
+            await recoverInspectedLayout(orderedBatch)
+        }
+        let batch = await batch(for: step)
+        if inverse, step.operationID == .tracksRename, orderedBatch != nil, batch == nil { return nil }
+        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch) {
             await readStateHeld(step)
         }
     }
 
     private func readStateHeld(_ step: SagaStep) async -> ObservedState? {
+        func refused(_ check: String) -> ObservedState? {
+            if !plan.steps.contains(step) { recordCheck(step, check) }
+            Log.info("Repair read refused: \(check)", subsystem: "ax")
+            return nil
+        }
         if isLayoutStep(step) {
-            guard let live = readLayout() else { return nil }
+            if plan.steps.contains(step) { inspectedLayout = true }
+            guard let live = readLayout(onRefusal: { check in
+                if !restoredNames.isEmpty { loseNames(check) }
+                if !plan.steps.contains(step) { recordCheck(step, check) }
+            }) else { return nil }
+            if !layoutChanged, !live.structure.stacks.isEmpty, let batch = orderedBatch, let origin = selectionOrigin {
+                let status = batch.redrawCheck() ?? (batch.exclusive(origin) ? "held" : "origin_selection")
+                Log.info("Name batch after stack disclosure: \(status)", subsystem: "ax")
+            }
+            if !restoredNames.isEmpty, namesLost == nil, let capture = renameCapture,
+               !live.groups.isEmpty || live.order != capture.tracks.compactMap({ capture.issued?.byTrackIndex[$0.id]?.rawValue }) {
+                loseNames("layout_changed")
+                recordCheck(step, "layout_changed")
+            }
             return layoutObservation(step, order: live.order, groups: live.groups)
         }
         if step.operationID == .tracksSetColorVerified {
-            guard let ref = step.targetRef, let goal = colorGoals[ref], supports(step),
-                  let path = renameCapture?.project.filePath, await projectIsCurrent(allowPendingCancellation: true),
-                  let batch = orderedBatch, batch.index(goal.track) == goal.index,
-                  let saved = try? colorReader(goal, batch: batch)?.read(path), saved.sha == savedDigest,
-                  let reading = goal.observed(saved),
-                  reading.value == .int(writtenColors.contains(ref) ? goal.after : goal.before) else { return nil }
-            return reading
+            guard supports(step), let path = renameCapture?.project.filePath else { return refused("color_target") }
+            guard await projectIsCurrent(allowPendingCancellation: true) else { return refused("color_project") }
+            guard let batch = orderedBatch else { return refused("color_batch") }
+            let saved: SavedTrackColor.Snapshot
+            do { saved = try SavedTrackColor.Reader.live.read(path) }
+            catch let failure as SavedTrackColor.Failure where failure.description == "modified" {
+                return refused("color_unsaved_changes")
+            } catch { return refused("color_file") }
+            guard saved.sha == savedDigest else { return refused("color_digest") }
+            if layoutChanged || restoredTracks != nil, await renewedColorBindings() == nil { return refused("color_bindings") }
+            var readings: [TargetReference: ObservedState] = [:]
+            for (ref, goal) in changedColors {
+                if !layoutChanged, restoredTracks == nil, batch.index(goal.track) != goal.index { return refused("color_position") }
+                guard let reading = goal.observed(saved) else { return refused("color_identity") }
+                guard reading.value == .int(writtenColors.contains(ref) ? goal.after : goal.before) else { return refused("color_value") }
+                readings[ref] = reading
+            }
+            return colorSample(readings) ?? refused("color_sample")
         }
         if step.operationID == .mixerSetOutputVerified, outputTask != nil { return await readOutputState(step) }
         if step.operationID == .tracksSortVerified, sortTask != nil { return await readSortState(step) }
         if let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }), let capture = renameCapture {
-            guard supports(step), await projectIsCurrent(allowPendingCancellation: true),
-                  originalSelectionHeld() else { return nil }
+            guard supports(step) else { return refused("name_step") }
+            guard await projectIsCurrent(allowPendingCancellation: true) else { return refused("name_project") }
+            guard originalSelectionHeld() else { return refused("original_selection") }
             let execution = nameExecutions[goal.reference]
             let observed: String?
             if let batch = ExactTrackNameAdapter.orderedBatch {
@@ -2957,26 +3486,32 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 // physical pair between the registry and selection bookends.
                 let effect = execution?.inverse.flatMap(ExactTrackNameAdapter.recordedNameEffect)
                 let expected = effect?.trackName ?? goal.before
-                guard let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot,
-                      let index = batch.index(goal.binding),
-                      let ref = capture.mixerReference(at: index),
-                      let strip = await registry.resolve(ref)?.physicalMixerStrip,
-                      strip.matches(batch.pairs[index].strip),
-                      await registry.resolve(goal.reference)?.physicalTrack?.matches(goal.binding) == true,
-                      effect?.matches(batch.pairs[index]) != false,
-                      batch.holds(batch.pairs[index]),
-                      case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(strip.strip,
+                let renewed = restoredNames[goal.reference]
+                guard let snapshot = renewed == nil ? capture.targetSnapshot : layoutSnapshot,
+                      await registry.currentSnapshot == snapshot else { return refused("snapshot") }
+                guard let index = renewed?.index ?? batch.index(goal.binding) else { return refused("header position") }
+                let pair = batch.pairs[index]
+                guard let ref = renewed?.strip ?? capture.mixerReference(at: index),
+                      let original = capture.channelStrips[index].physicalBinding,
+                      await registry.resolve(ref)?.physicalMixerStrip?.matches(renewed == nil ? original : pair.strip) == true
+                else { return refused("registered strip") }
+                guard await registry.resolve(renewed?.track ?? goal.reference)?.physicalTrack?.matches(pair.track) == true
+                else { return refused("registered header") }
+                guard effect?.matches(pair) != false else { return refused("name receipt") }
+                guard batch.holds(pair) else { return refused("initial pair position") }
+                guard case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(pair.strip.strip,
                         runtime: goal.binding.runtime.ax, batching: true),
                       ExactTrackNameAdapter.stripMatches(label, expected: effect?.stripName ?? expected,
-                        strip: strip.strip, runtime: goal.binding.runtime.ax),
-                      batch.headerMatches(batch.pairs[index], allowed: [expected]), batch.holds(batch.pairs[index]),
-                      await registry.currentSnapshot == snapshot else { return nil }
+                        strip: pair.strip.strip, runtime: goal.binding.runtime.ax) else { return refused("strip name") }
+                guard batch.headerMatches(pair, allowed: [expected]) else { return refused("header name") }
+                guard batch.holds(pair) else { return refused("closing pair position") }
+                guard await registry.currentSnapshot == snapshot else { return refused("closing snapshot") }
                 observed = expected
             } else if let proof = execution?.inverse {
                 observed = await ExactTrackNameAdapter.readOwnedCoupledName(proof,
                     preserveCurrentPeers: step.params["name"] == .string(goal.before), ownedPeerEffects: ownedNameEffects)
             } else if execution?.ran == true, execution?.inverse == nil, step.params["name"] == .string(goal.before) {
-                guard let proof = execution?.restored else { return nil }
+                guard let proof = execution?.restored else { return refused("restored_proof") }
                 observed = await ExactTrackNameAdapter.readOwnedCoupledName(proof)
             } else {
                 observed = await ExactTrackNameAdapter.readCapturedCoupledName(nameAction(goal),
@@ -2985,12 +3520,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     capturedRead: execution?.capturedRead,
                     ownedPeerEffects: step.params["name"] == .string(goal.before) ? [] : ownedNameEffects)
             }
-            guard let name = observed,
-                  let initialIndex = ExactTrackNameAdapter.nameIndex(goal.binding),
-                  await projectIsCurrent(allowPendingCancellation: true), originalSelectionHeld() else { return nil }
+            let binding = restoredNames[goal.reference].flatMap { orderedBatch?.pairs[$0.index].track } ?? goal.binding
+            guard let name = observed else { return refused("coupled_name") }
+            guard let initialIndex = ExactTrackNameAdapter.nameIndex(binding) else { return refused("closing_header") }
+            guard await projectIsCurrent(allowPendingCancellation: true) else { return refused("closing_project") }
+            guard originalSelectionHeld() else { return refused("closing_selection") }
             var index = initialIndex
             if step.params["name"] == .string(goal.before), let original = execution?.restoredInputControl {
-                guard original.owner.currentIndex(runtime: goal.binding.runtime) != nil else { return nil }
+                guard original.owner.currentIndex(runtime: goal.binding.runtime) != nil else { return refused("input_control") }
                 // The deciding name read can itself redraw native controls.
                 // Corroborate the actual retained input after that final read.
                 let input = AXLogicProElements.inputSlotRead(in: original.owner.strip, runtime: goal.binding.runtime.ax)
@@ -3001,7 +3538,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                       await projectIsCurrent(allowPendingCancellation: true), originalSelectionHeld(),
                       case .success(.some(let currentDocument)) = AXLogicProElements.projectPickerDocumentRead(
                         original.owner.window, runtime: goal.binding.runtime),
-                      currentDocument.utf8.elementsEqual(document.utf8) else { return nil }
+                      currentDocument.utf8.elementsEqual(document.utf8) else { return refused("input_control") }
                 index = currentIndex
             }
             let evidence = SagaReadEvidence(readSource: .axTrackName, provenance: .liveIndependent,
@@ -3009,7 +3546,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 observed: .string(name), sampledAt: ISO8601DateFormatter.cacheFormatter.string(from: Date()))
             return .init(value: .string(name), evidence: evidence.summary, read: evidence)
         }
-        guard supports(step), let (value, _) = await reading() else { return nil }
+        guard supports(step), let (value, _) = await reading() else { return refused("mixer_visibility") }
         let evidence = SagaReadEvidence(readSource: .axProjectMixerVisibility, provenance: .liveIndependent,
             trackIndex: nil, projectReference: (sortProject ?? projectRef).rawValue, field: "mixer_visible",
             observed: .bool(value), sampledAt: ISO8601DateFormatter.cacheFormatter.string(from: Date()))
@@ -4331,8 +4868,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 return differs(i, "input \(expected.inputObservation.map { "\($0.state)" } ?? "none") to "
                     + "\(sampled[i].inputObservation.map { "\($0.state)" } ?? "none")")
             }
-            guard (owner.matches(task.pair.strip) && inserted != nil)
-                      || expected.outputObservation == sampled[i].outputObservation else { return differs(i, "output") }
+            if owner.matches(task.pair.strip) {
+                guard inserted != nil || expected.outputObservation == sampled[i].outputObservation else {
+                    return differs(i, "output")
+                }
+            } else if let a = expected.outputObservation, let b = sampled[i].outputObservation,
+                      a.state == .noSlot || a.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil,
+                      b.state == .noSlot || b.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil,
+                      a != b { return differs(i, "output") }
             if owner.matches(task.pair.strip), sendTask != nil {
                 guard let change = allocationSend, let evidence = expected.sendEvidence
                 else { return differs(i, "send change held=\(allocationSend != nil)") }
@@ -4676,7 +5219,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private var colorWriteCount: Int { colorGoals.values.filter { $0.before != $0.after }.count }
 
     var isNameBatch: Bool {
-        (plan.steps.count > 1 || !colorGoals.isEmpty || !layoutSteps.isEmpty) && plan.steps.count == changedNameGoals.count + colorWriteCount + layoutSteps.count
+        // One name takes the same way: the older one refused it on 13.0.1 (selection_not_exclusive).
+        !plan.steps.isEmpty && plan.steps.count == changedNameGoals.count + min(1, colorWriteCount) + layoutSteps.count
             && plan.canonicalStepIDs?.count == plan.steps.count
             && plan.steps.allSatisfy { ([.tracksRename, .tracksSetColorVerified].contains($0.operationID) || isLayoutStep($0)) && supports($0) }
     }
@@ -4698,20 +5242,28 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let t = start.duration(to: .now).components
             Log.info("name_population final=\(afterExecution) headers=\(headerReads) strips=\(stripReads) ms=\(t.seconds * 1000 + t.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
         }
-        guard let batch = ExactTrackNameAdapter.OrderedBatch(capture), let first = batch.pairs.first,
-              let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot,
-              originalSelectionHeld(),
-              AXTrackBinding.Binding.currentIndices(of: batch.pairs.map(\.track)) == batch.pairs.indices.map({ Optional($0) }),
-              case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: first.track.window, runtime: first.track.runtime),
+        func refused(_ what: String) -> [[String: Any]]? {
+            Log.info("Name batch refused: \(what), final=\(afterExecution)", subsystem: "ax")
+            return nil
+        }
+        guard let batch = orderedBatch ?? ExactTrackNameAdapter.OrderedBatch(capture), let first = batch.pairs.first else { return refused("tracks and strips") }
+        guard let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot else { return refused("a newer snapshot") }
+        guard await Self.originalSelectionSettles(originalSelectionHeld) else { return refused("selection") }
+        guard AXTrackBinding.Binding.currentIndices(of: batch.pairs.map(\.track)) == batch.pairs.indices.map({ Optional($0) })
+        else { return refused("track order") }
+        guard case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: first.track.window, runtime: first.track.runtime),
               CFEqual(mixer, first.strip.mixer),
               let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: first.track.runtime.ax),
-              census.strips.count == capture.channelStrips.count else { return nil }
+              census.strips.count == capture.channelStrips.count else { return refused("mixer census") }
         var evidence: [[String: Any]] = []
         var samples: [TargetReference: ObservedState] = [:]
-        for (i, strip) in capture.channelStrips.enumerated() {
+        for (i, strip) in batch.strips.enumerated() {
             guard ExactTrackNameAdapter.operationPermitted(), let physical = strip.physicalBinding,
                   CFEqual(physical.strip, census.strips[i]), CFEqual(physical.mixer, mixer),
-                  let initialStrip = strip.name else { return nil }
+                  let initialStrip = strip.name else {
+                return refused("strip \(i) mixer=\(strip.physicalBinding.map { CFEqual($0.mixer, mixer) } as Any) "
+                    + "strip=\(strip.physicalBinding.map { CFEqual($0.strip, census.strips[i]) } as Any)")
+            }
             let pair = batch.pairs.indices.contains(i) ? batch.pairs[i] : nil
             let goal = pair.flatMap { held in nameGoals.first { $0.binding.matches(held.track) } }
             let effect = goal.flatMap { nameExecutions[$0.reference]?.inverse }.flatMap(ExactTrackNameAdapter.recordedNameEffect)
@@ -4720,22 +5272,20 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard case .success(let observed?) = AXPluginInstanceIdentity.stripNameResult(physical.strip,
                 runtime: first.track.runtime.ax, batching: true),
                   ExactTrackNameAdapter.stripMatches(observed, expected: expectedStrip, strip: physical.strip,
-                    runtime: first.track.runtime.ax) else {
-                Log.info("Name batch refused: strip name at index \(i)", subsystem: "ax")
-                return nil
-            }
+                    runtime: first.track.runtime.ax) else { return refused("strip name at index \(i)") }
             guard let pair else { continue }
             let expected = effect?.trackName ?? capture.tracks[i].name
             headerReads += 1
             guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: pair.track.header,
-                runtime: pair.track.runtime.ax), name.utf8.elementsEqual(expected.utf8) else { return nil }
+                runtime: pair.track.runtime.ax), name.utf8.elementsEqual(expected.utf8) else { return refused("header name at index \(i)") }
             guard let goal else { continue }
             guard !afterExecution || effect != nil || goal.before.utf8.elementsEqual(goal.name.utf8), effect?.matches(pair) != false,
                   name.utf8.elementsEqual((effect == nil ? goal.before : goal.name).utf8),
                   let target = await registry.resolve(goal.reference), target.physicalTrack?.matches(pair.track) == true,
                   target.descriptor.trackName.utf8.elementsEqual(name.utf8),
-                  let ref = capture.mixerReference(at: i), await registry.resolve(ref)?.physicalMixerStrip?.matches(physical) == true
-            else { return nil }
+                  let original = capture.channelStrips[i].physicalBinding, let ref = capture.mixerReference(at: i),
+                  await registry.resolve(ref)?.physicalMixerStrip?.matches(original) == true
+            else { return refused("reference at index \(i)") }
             func sample(_ value: String) -> Any? {
                 let read = SagaReadEvidence(readSource: .axTrackName, provenance: .liveIndependent, trackIndex: i,
                     projectReference: projectRef.rawValue, field: "name", observed: .string(value),
@@ -4746,22 +5296,28 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             headerReads += 1
             guard let before = sample(name), case .success(let final?) = AXValueExtractors.extractTrackNameResult(
                 from: pair.track.header, runtime: pair.track.runtime.ax), final.utf8.elementsEqual(expected.utf8),
-                let read = sample(final) else { return nil }
+                let read = sample(final) else { return refused("second header name at index \(i)") }
             evidence.append(["target_ref": goal.reference.rawValue, "before": before, "read": read])
         }
         guard evidence.count == nameGoals.count, await projectIsCurrent(), await registry.currentSnapshot == snapshot,
               originalSelectionHeld(), case .success(let headers) = AXHelpers.childrenResult(batch.rail, runtime: first.track.runtime.ax),
               headers.elementsEqual(batch.pairs, by: { CFEqual($0, $1.track.header) }),
               let closing = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: first.track.runtime.ax),
-              closing.strips.elementsEqual(census.strips, by: { CFEqual($0, $1) }) else { return nil }
+              closing.strips.elementsEqual(census.strips, by: { CFEqual($0, $1) }) else { return refused("closing census") }
         var colorSamples: [TargetReference: ObservedState] = [:]
-        if !colorGoals.isEmpty {
-            guard let path = capture.project.filePath, let digest = savedDigest else { return nil }
+        if !colorGoals.isEmpty || !layoutRowIDs.isEmpty {
+            guard let path = capture.project.filePath, let digest = savedDigest else { return refused("saved digest") }
             if nameExecutions.isEmpty {
-                guard let saved = try? SavedTrackColor.Reader.live.read(path), saved.sha == digest else { return nil }
+                guard let saved = try? SavedTrackColor.Reader.live.read(path), saved.sha == digest else { return refused("saved file") }
+                for (ref, id) in layoutRowIDs {
+                    guard let i = capture.tracks.firstIndex(where: { capture.issued?.byTrackIndex[$0.id]?.rawValue == ref }),
+                          saved.visible.indices.contains(i),
+                          SessionOrganizePlanner.savedIdentity(saved.rows, at: saved.visible[i]) == id
+                    else { return refused("saved twin identity") }
+                }
                 for (ref, goal) in colorGoals {
                     guard let reading = goal.observed(saved),
-                          reading.value == .int(writtenColors.contains(ref) ? goal.after : goal.before) else { return nil }
+                          reading.value == .int(writtenColors.contains(ref) ? goal.after : goal.before) else { return refused("saved color") }
                     colorSamples[ref] = reading
                 }
             } else {
@@ -4770,7 +5326,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 guard writtenColors.count == colorWriteCount,
                       let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
                       let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == digest
-                else { return nil }
+                else { return refused("saved colors \(writtenColors.count)/\(colorWriteCount)") }
                 colorSamples = retainedColorSamples
             }
             retainedColorSamples = colorSamples
@@ -4782,7 +5338,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 if isLayoutStep(step) {
                     return SagaBeforeStateAvailability(stepIndex: i, state: layoutObservation(step, order: order, groups: [:]))
                 }
-                return SagaBeforeStateAvailability(stepIndex: i, state: step.targetRef.flatMap { step.operationID == .tracksSetColorVerified ? colorSamples[$0] : samples[$0] })
+                return SagaBeforeStateAvailability(stepIndex: i, state: step.targetRef.flatMap { step.operationID == .tracksSetColorVerified ? colorSample(colorSamples) : samples[$0] })
             }
         }
         return evidence
@@ -4797,7 +5353,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     private func finalColorFault(router: ChannelRouter) async -> String? {
-        guard !colorGoals.isEmpty else { return nil }
+        guard !colorGoals.isEmpty || !layoutRowIDs.isEmpty else { return nil }
         guard let path = renameCapture?.project.filePath,
               let doc = SavedTrackColor.Reader.live.document(), doc.path == path,
               await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
@@ -4808,14 +5364,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
                   let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == savedDigest,
                   await OfflineProjectEditor.Session.live(router: router).save(path) else { return "save" }
+            saves += 1
         }
-        // The visible rail leaves out the rows of a closed stack; the saved file has them all.
-        var reader = SavedTrackColor.Reader.live
-        if layoutChanged {
-            guard let entries = finalStructure?.entries else { return "layout" }
-            let names = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.offset, $0.element.row.name) })
-            reader = .init(document: reader.document, names: { names })
-        }
+        let reader = SavedTrackColor.Reader.live
         let current: SavedTrackColor.Snapshot
         do { current = try reader.read(path) } catch { return "saved file: \(error)" }
         guard let capture = renameCapture, let issued = capture.issued else { return "capture" }
@@ -4825,9 +5376,15 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return (ref.rawValue, nameGoals.first(where: { $0.reference == ref })?.name ?? row.name)
         })
         let headers = Set(layoutSteps.compactMap { step -> Int? in
-            guard step.operationID == .tracksStack, let ref = step.targetRef else { return nil }
+            guard step.operationID == .tracksStack, step.params["members"] != nil, let ref = step.targetRef else { return nil }
             return order.firstIndex(of: ref.rawValue)
         })
+        if let finalStructure {
+            guard finalStructure.entries.count == current.rows.count,
+                  zip(finalStructure.entries, current.rows).allSatisfy({ entry, row in
+                      entry.depth == row.depth && entry.row.name.utf8.elementsEqual(row.name.utf8)
+                  }) else { return "saved hierarchy differs" }
+        }
         var cursor = 0
         for (i, ref) in order.enumerated() {
             if headers.contains(i) { cursor += 1 }
@@ -4835,14 +5392,21 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   current.rows[cursor].name.utf8.elementsEqual(name.utf8) else {
                 return "row \(cursor) of \(current.rows.count) is not track \(i) of \(order.count)"
             }
+            if let id = layoutRowIDs[ref], SessionOrganizePlanner.savedIdentity(current.rows, at: cursor) != id { return "twin identity at \(cursor)" }
+            if let id = colorGoals[TargetReference(rawValue: ref)]?.reading.row_uuid,
+               Data(current.rows[cursor].rowID).base64EncodedString() != id { return "row identity at \(cursor)" }
             cursor += 1
+            if let original = capture.tracks.first(where: { issued.byTrackIndex[$0.id]?.rawValue == ref }),
+               original.stackCollapsed == true {
+                cursor = LogicProjectData.spanEnd(current.rows.map(\.depth), cursor - 1)
+            }
         }
         guard cursor == current.rows.count else { return "rows \(cursor) of \(current.rows.count)" }
         let byRow = Dictionary(grouping: current.rows.indices, by: { Data(current.rows[$0].rowID).base64EncodedString() })
         for goal in colorGoals.values {
             guard let uuid = goal.reading.row_uuid, let matches = byRow[uuid], matches.count == 1,
                   let index = matches.first else { return "row identity of a coloured track" }
-            let live = current.reading(index)
+            let live = current.savedReading(index)
             guard live.known, live.object_uuid == goal.reading.object_uuid,
                   live.strip == goal.reading.strip, live.palette_index == goal.after else {
                 return "colour of row \(index): known=\(live.known) object=\(live.object_uuid == goal.reading.object_uuid) "
@@ -4865,20 +5429,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   await registry.currentProjectEpoch == registryProjectEpoch else { return unproved("project or list") }
             let order = sortedOrder
                 ?? capture.tracks.compactMap { capture.issued?.byTrackIndex[$0.id]?.rawValue }
-            if !colorGoals.isEmpty {
+            if !colorGoals.isEmpty || !layoutRowIDs.isEmpty {
                 guard writtenColors.count == colorWriteCount, let path = capture.project.filePath,
                       let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
                       let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == savedDigest
                 else { return unproved("saved file") }
             }
-            guard Set(live.groups.keys) == createdStacks, live.order == order, !afterExecution || live.groups.count == layoutSteps.filter({ $0.operationID == .tracksStack }).count
+            guard Set(live.groups.keys) == createdStacks, live.order == order, !afterExecution || live.groups.count == layoutSteps.filter({ $0.params["members"] != nil }).count
             else { return unproved("order=\(live.order == order) stacks=\(live.groups.count)/\(createdStacks.count)") }
             if let verifiedMixer {
                 var restoration = AccessibilityChannel.StackRestoration()
+                defer { recordMixerScroll(restoration.scrollEffects) }
                 guard let first = capture.tracks.first?.physicalBinding,
                       let fresh = await AccessibilityChannel.stackDrawing(first.runtime, owner: first.window,
                           restoration: &restoration), restoration.restored,
-                      fresh.routes == verifiedMixer.routes, fresh.follows(verifiedMixer) else { return unproved("mixer") }
+                      AccessibilityChannel.sameStackRoutes(fresh.routes, verifiedMixer.routes),
+                      fresh.follows(verifiedMixer) else { return unproved("mixer") }
             }
             guard await registry.currentSnapshot == snapshot else { return unproved("references") }
             finalStructure = live.structure
@@ -4889,7 +5455,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               await projectIsCurrent(), await registry.resolveCurrentProject(allocationProject ?? projectRef) != nil else {
             return nil
         }
-        if isNameBatch, !requiringMixerGoal, changedNameGoals.count + colorWriteCount + layoutSteps.count == plan.steps.count,
+        if isNameBatch, !requiringMixerGoal, changedNameGoals.count + min(1, colorWriteCount) + layoutSteps.count == plan.steps.count,
            nameGoals.allSatisfy({ $0.mixerRef == nil }), let capture = renameCapture,
            capture.freshPopulation?.selectionAssociations.first?.source == "held_unique_order_selected_child" {
             return await orderedEvidence(capture, afterExecution: afterExecution)
@@ -4988,8 +5554,40 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         restoredInput: AccessibilityChannel.ChangedInputObservation? = nil) async -> CallTool.Result {
         let start = ContinuousClock.now
         defer { logOrganizeTime(step, phase: "write", start: start) }
-        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch(for: step)) {
+        let batch = await batch(for: step)
+        if orderedBatch != nil, !plan.steps.contains(step), batch == nil {
+            return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
+        }
+        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch) {
             await performHeldName(step, router: router, restoredInput: restoredInput)
+        }
+    }
+
+    private var savedDuringUndo = false
+
+    static func restoredColorDigest(path: String, expected: String, reader: SavedTrackColor.Reader,
+                                    save: (String) async -> Bool,
+                                    colorsMatch: (SavedTrackColor.Snapshot) -> Bool) async -> (Bool, String?) {
+        guard reader.document()?.path.utf8.elementsEqual(path.utf8) == true,
+              let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
+              let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == expected,
+              ExactTrackNameAdapter.operationPermitted(), await save(path) else { return (false, nil) }
+        guard let saved = try? reader.read(path), colorsMatch(saved) else { return (true, nil) }
+        return (true, saved.sha)
+    }
+
+    private func saveRestoredNames(router: ChannelRouter) async {
+        let expected = savedDigest
+        // Never let a failed save or a mismatched peer authorize a later color inverse.
+        savedDigest = nil
+        guard let expected, let path = renameCapture?.project.filePath,
+              await projectIsCurrent(allowPendingCancellation: true) else { return }
+        (savedDuringUndo, savedDigest) = await Self.restoredColorDigest(
+            path: path, expected: expected, reader: .live, save: OfflineProjectEditor.Session.live(router: router).save
+        ) { saved in
+            colorGoals.allSatisfy { ref, goal in
+                goal.observed(saved)?.value == .int(writtenColors.contains(ref) ? goal.after : goal.before)
+            }
         }
     }
 
@@ -5002,6 +5600,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let execution = nameExecutions[goal.reference]
         let restoring = execution?.ran == true && execution?.inverse != nil && step.params["name"] == .string(goal.before)
         guard await projectIsCurrent(allowPendingCancellation: restoring) else {
+            Log.info("Held name refused: project", subsystem: "ax")
             return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
         }
         let runtime = goal.binding.runtime
@@ -5173,8 +5772,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     nameExecutions[goal.reference, default: .init()].restoredInputControl = owned.control
                 }
             }
+            if receipt.status == .applied, !writtenColors.isEmpty, ownedNameEffects.isEmpty {
+                await saveRestoredNames(router: router)
+            }
         } else {
             guard execution?.ran != true, step.params["name"] == .string(goal.name) else {
+                Log.info("Held name refused: step or previous execution", subsystem: "ax")
                 return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
             }
             nameExecutions[goal.reference, default: .init()].ran = true
@@ -5186,6 +5789,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 ownedPeerEffects: ownedNameEffects, selectionOrigin: selectionOrigin, preservingFootprint: preserving,
                 afterVerifiedWrite: afterVerifiedWrite, restoringMixerFocus: sendNameUsesInputFootprint)
             nameExecutions[goal.reference, default: .init()].inverse = receipt.inverse
+        }
+        if let effects = decodedJSONObject(sharedOutputText(receipt.result))?["track_selection_effects"] as? [String: Any],
+           (effects["changed"] as? [String])?.contains("track_selection") == true {
+            selectionMoved = true
         }
         return receipt.result
     }
@@ -5547,12 +6154,76 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return result
     }
 
+    static func includeCompensationChecks(_ checks: [Int: String], in body: inout [String: Any]) {
+        guard !checks.isEmpty, var steps = body["steps"] as? [[String: Any]] else { return }
+        for i in steps.indices {
+            guard let index = steps[i]["step_index"] as? Int, let check = checks[index],
+                  var compensation = steps[i]["compensation"] as? [String: Any],
+                  compensation["disposition"] as? String != "verified" else { continue }
+            compensation["check"] = check
+            steps[i]["compensation"] = compensation
+        }
+        body["steps"] = steps
+    }
+
+    /// A final observation only. Never select, navigate or renew a binding here.
+    func includingView(_ proposed: SagaJournal.StoredOutcome) -> SagaJournal.StoredOutcome {
+        let result = includingStop(proposed)
+        guard var body = decodedJSONObject(result.body) else { return result }
+        // A name may be typed by now, and reading AXHelp ends that (#1079).
+        body["view"] = AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { false })) { observedView() }
+        if let mixerScroll { body.merge(AccessibilityChannel.scrollFields(mixerScroll)) { _, new in new } }
+        Self.includeCompensationChecks(compensationChecks, in: &body)
+        var missing = unverifiedMixer
+        AuxBus.includeUnverified(unverifiedStrips, in: &missing)
+        AuxBus.reportUnverified(missing, into: &body)
+        if savedDuringUndo { body["saved_during_undo"] = true }
+        return .init(body: HonestContract.jsonString(body), isError: result.isError, auxReceipt: result.auxReceipt)
+    }
+
+    private func observedView() -> [String: String] {
+        let capture = renameCapture ?? outputTask?.capture ?? inputTask?.capture ?? sendTask?.capture
+        let presentation = mixerTask?.binding ?? sortTask?.binding ?? capture?.freshPopulation?.presentationBinding
+        let tracks = capture?.tracks ?? sortTask?.rows ?? []
+        let first = tracks.first?.physicalBinding
+        var view = ["selection": "unread", "mixer_visible": "unread"]
+        if let window = presentation?.window ?? first?.window,
+           let runtime = presentation?.runtime ?? first?.runtime,
+           ExactTrackNameAdapter.operationPermitted(),
+           AccessibilityChannel.document(of: window, runtime: runtime) == document {
+            if let before = mixerTask?.before ?? capture?.freshPopulation?.presentationObservation?.mixerVisible,
+               let visible = AccessibilityChannel.mixerVisibility(in: window, runtime: runtime) {
+                view["mixer_visible"] = visible != before ? "changed" : (ownedVisibility == before ? "restored" : "unchanged")
+            }
+            if !tracks.isEmpty, tracks.allSatisfy({ $0.selectionReadback != nil }),
+               case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
+               !headers.isEmpty {
+                let flags: [Bool] = headers.compactMap { AXHelpers.getAttribute($0, kAXSelectedAttribute as String, runtime: runtime.ax) }
+                let original = tracks.filter { $0.selectionReadback == true }
+                let expected = original.compactMap { row in
+                    capture?.issued?.byTrackIndex[row.id].flatMap { renewedHeaders[$0.rawValue] } ?? row.physicalBinding?.header
+                }
+                if flags.count == headers.count, expected.count == original.count {
+                    let selected = zip(headers, flags).compactMap { $0.1 ? $0.0 : nil }
+                    let same = selected.count == expected.count && expected.allSatisfy { prior in
+                        selected.contains { CFEqual($0, prior) }
+                    }
+                    view["selection"] = same ? (selectionMoved ? "restored" : "unchanged") : "changed"
+                }
+            }
+        }
+        return view
+    }
+
     // Preserve the Saga's own disposition. The nested native receipt describes
     // what happened at creation, never a claim about what still exists on replay.
     func includingAllocation(_ proposed: SagaJournal.StoredOutcome) async -> SagaJournal.StoredOutcome {
         guard outputTask?.creationBus != nil, let key = allocationKey else {
-            guard !unreadAllocationPeers.isEmpty, var body = decodedJSONObject(proposed.body) else { return proposed }
-            body["unread_peers"] = unreadAllocationPeers.sorted()
+            guard !unreadAllocationPeers.isEmpty || !colorGoals.isEmpty || movedOrder != nil || !leftoverStrips.isEmpty,
+                  var body = decodedJSONObject(proposed.body) else { return proposed }
+            if !unreadAllocationPeers.isEmpty { body["unread_peers"] = unreadAllocationPeers.sorted() }
+            if !colorGoals.isEmpty || !layoutRowIDs.isEmpty { body["saves"] = saves }
+            if movedOrder != nil || !leftoverStrips.isEmpty { body["leftover_strips"] = leftoverStrips }
             return .init(body: HonestContract.jsonString(body), isError: proposed.isError)
         }
         return await Self.withAuxEvidence(proposed, journal: journal, key: key, unread: unreadAllocationPeers.sorted())
@@ -5623,8 +6294,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                let route = AccessibilityChannel.routing(of: element, runtime: task.pair.track.runtime.ax)
                return route.inputBus == bus || route.feeds(bus)
            }) {
-            return toolStateCResult(.staleSnapshot, hint: "An approved free bus is now occupied.",
+            let refusal = toolStateCResult(.staleSnapshot, hint: "An approved free bus is now occupied.",
                 extras: ["reason": "allocation_bus_occupied", "bus": bus, "write_attempted": false])
+            let stored = SagaWire.storedOutcome(from: refusal, finalDisposition: .refusedBeforeWrite)
+            return toolTextResult(approval.includingView(stored).body, isError: true)
         }
         // Admit another name only while a full write/read budget remains.
         // The journal keeps the verified prefix when the 60s work slice ends.

@@ -8,6 +8,65 @@ import Testing
 /// Reuses the scalar setter's actual AX fixture, not an executor that echoes a goal.
 @Suite("#971 approved Mixer view through the existing Saga", .serialized)
 struct Issue971ApprovedMixerSagaTests {
+    @Test func colorUndoAfterFlattenUsesRenewedReferences() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try SavedTrackColorTests.Document(dir)
+        let original = try doc.reader.read(doc.url.path).reading(0)
+        let written = await doc.write(original, 81, 11)
+        let registry = TargetRegistry(), project = ProjectInfo(name: "Session", filePath: doc.url.resolvingSymlinksInPath().path)
+        let logic = Issue1687TrackStackTests.FakeLogic(["Target", "Control"])
+        logic.document = doc.url.absoluteString
+        func rail() throws -> [TrackState] {
+            let live = try #require(logic.rows())
+            let headers = live.compactMap { $0.binding?.header }
+            return try live.enumerated().map { i, item in
+                let binding = try #require(item.binding)
+                var row = TrackState(id: i, name: item.name, type: .audio)
+                row.physicalBinding = .init(window: binding.window, header: binding.header, document: doc.url.absoluteString,
+                    runtime: .production, observedStackHeader: false, observedHeaders: headers)
+                return row
+            }
+        }
+        let initial = try rail()
+        let before = await registry.currentSnapshot
+        let old = try #require(await TrackReferenceIssuance.issue(for: initial, registry: registry, snapshot: before))
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(channelResultIsVerified(made))
+        await registry.bumpTopologyGeneration()
+        #expect(channelResultIsVerified(TrackStackEngine.flatten(logic, index: 0)))
+        await registry.bumpTopologyGeneration()
+        logic.ids = logic.ids.mapValues { $0 + 100 }
+        let rows = try rail()
+        let snapshot = await registry.currentSnapshot
+        let retired = try #require(old.byRow[0])
+        #expect(await registry.resolve(retired) == nil)
+        doc.dirty = true
+        let digest = try #require(written.digest)
+        let restore = await ApprovedSessionRepair.restoredColorDigest(path: doc.url.path, expected: digest,
+            reader: doc.reader, save: { _ in doc.dirty = false; return true },
+            colorsMatch: { $0.reading(0).palette_index == 11 })
+        let saved = try doc.reader.read(doc.url.path)
+        #expect(restore.1 == saved.sha)
+        let uuid = try #require(original.row_uuid)
+        let renewed = try #require(await ApprovedSessionRepair.restoredReferences(project: project, rows: rows, saved: saved,
+            identities: [0: uuid], registry: registry, snapshot: snapshot))
+        #expect(await registry.resolveCurrentProject(renewed.0) != nil)
+        let fresh = try #require(renewed.1.byRow[0])
+        let physical = try #require(await registry.resolve(fresh)?.physicalTrack)
+        let originalTrack = try #require(initial.first?.physicalBinding)
+        #expect(!CFEqual(physical.header, originalTrack.header))
+        do {
+            let held = rows[0].physicalBinding?.matches(physical) ?? false
+            #expect(held)
+        }
+        let wrong = await ApprovedSessionRepair.restoredReferences(project: project, rows: rows, saved: saved,
+            identities: [1: uuid], registry: registry, snapshot: snapshot)
+        #expect(wrong == nil)
+        let undo = await doc.write(original, 11, 81, digest: restore.1)
+        #expect(undo.verified)
+    }
+
     @Test func occupiedSendAfterTwoEmptyRows() {
         var slots = [SendSlotObservation(ordinal: 0, state: .observedEmpty),
                      .init(ordinal: 1, state: .observedEmpty),
@@ -1801,6 +1860,30 @@ struct Issue971ApprovedMixerSagaTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func namesAtLastSecondStillRequireCapturedRows(changed: Bool) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let clock = Clock()
+                let f = try Fixture(showing: false, cache: StateCache(sessionCaptureNow: { clock.now() }))
+                defer { f.removeBundle() }
+                let names = ["Bass", "Lead"]
+                let headers = f.installNameHeaders(names)
+                let plan = try await f.namesPlan(names)
+                clock.advance(.seconds(StateCache.sessionCaptureLifetimeSeconds - 1))
+                if changed { f.view.builder.setAttribute(headers[0], kAXTitleAttribute as String, "Edited") }
+                let result = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "late"))
+                if changed {
+                    let attempted = try #require(result["write_attempted"] as? Bool)
+                    #expect(!attempted)
+                    #expect(result["state"] as? String == "C")
+                } else {
+                    #expect(result["saga_state"] as? String == "completed")
+                }
+            }
+        }
+    }
+
     @Test(arguments: ["ttl_replay", "body_eviction", "never_begun_expiry", "restart", "changed_id", "changed_digest"])
     func namesVerificationUsesTheSameCompactCanonicalReplayIdentity(kind: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
@@ -2567,6 +2650,9 @@ struct Issue971ApprovedMixerSagaTests {
                 let digest = try #require(plan["digest"] as? String)
                 let outcome = try await f.call("apply_session_repair", params: ["plan_id": .string(planID),
                     "digest": .string(digest), "confirmed": .bool(true), "idempotency_key": .string("cancel-approved-view")])
+                #expect(outcome["run"] as? String == (cancel ? "stopped" : "finished"))
+                let view = try #require(outcome["view"] as? [String: String])
+                #expect(view["mixer_visible"] == (cancel ? "restored" : "changed"))
                 #expect(await channel.verifiedForwards == 1)
                 #expect(f.view.events.contains("show_mixer"))
                 if cancel {
@@ -2580,6 +2666,8 @@ struct Issue971ApprovedMixerSagaTests {
                     let events = f.view.events
                     let replay = try await f.call("apply_session_repair", params: ["plan_id": .string(planID),
                         "digest": .string(digest), "confirmed": .bool(true), "idempotency_key": .string("cancel-approved-view")])
+                    #expect(replay["view"] as? [String: String] == view)
+                    #expect(replay["run"] as? String == "stopped")
                     #expect(replay["saga_state"] as? String == "fullyCompensated")
                     #expect(replay["final_disposition"] as? String == "stopped_fully_compensated")
                     let duplicate = try #require(replay["duplicate"] as? Bool)
@@ -2671,6 +2759,8 @@ struct Issue971ApprovedMixerSagaTests {
                 #expect(blockedReasons.contains("mutation_saga_unavailable"))
                 let outcome = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "disabled-view"))
                 #expect(outcome["state"] as? String == "C")
+                #expect(outcome["run"] as? String == "stopped")
+                #expect(outcome["next_action"] as? String == "inspect_and_plan_again")
                 #expect(outcome["final_disposition"] as? String == "refused_before_write")
                 #expect(f.view.events.isEmpty)
                 #expect(!f.view.showing)
@@ -3294,7 +3384,7 @@ struct Issue971ApprovedMixerSagaTests {
                 let outcome = try await f.call("apply_session_repair", params: params,
                     lifecycleDeadline: .now.advanced(by: .seconds(1)),
                     afterHandler: { await finished.noteFinished() })
-                #expect(blocked.entered, "the actual post-claim availability read must consume the barrier")
+                try #require(blocked.entered, "the actual post-claim availability read must consume the barrier")
                 #expect(outcome["error"] as? String == HonestContract.FailureError.operationTimeout.rawValue)
                 #expect(f.view.events.isEmpty)
                 if case .completed(let stored)? = await f.journal.record(for: "availability-wedge") {

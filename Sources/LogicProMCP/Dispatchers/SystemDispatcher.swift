@@ -532,9 +532,13 @@ struct SystemDispatcher: OperationTraceDispatching {
             let tccPrincipal: String?
             let tccPrincipalIsSelf: Bool?
             let tccPrincipalSummary: String?
+            /// #2048: `false` when Accessibility reads "granted" and Logic's application did not answer this
+            /// request's own read. Absent when that read did not show it; never a new read.
+            var accessibilityAnswered: Bool? = nil
 
             enum CodingKeys: String, CodingKey {
                 case accessibility
+                case accessibilityAnswered = "accessibility_answered"
                 case automation
                 case automationGranted = "automation_granted"
                 case accessibilityStatus = "accessibility_status"
@@ -634,7 +638,7 @@ struct SystemDispatcher: OperationTraceDispatching {
         name: "logic_system",
         description: """
             Diagnostics, help, and saga coordination for the Logic Pro MCP server. \
-            Commands: health, permissions, refresh_cache, export_support_bundle, saga_preflight, \
+            Commands: health, doctor, permissions, refresh_cache, export_support_bundle, saga_preflight, \
             saga_execute, saga_status, saga_cancel, list_recent_traces, get_trace, clear_traces, \
             setup_arm_key, setup_midi_key_commands, setup_control_surface, dialog_state, dialog_respond, help. \
             Params by command: \
@@ -648,12 +652,12 @@ struct SystemDispatcher: OperationTraceDispatching {
             list_recent_traces -> { limit?: Int }; \
             get_trace -> { trace_id: String }; \
             clear_traces -> { confirmed: Bool }; \
-            export_support_bundle -> { dir?: String } (local files only; never uploaded); \
+            doctor -> { report?: Bool } (read-only diagnosis in this client); permissions -> { request?: Bool } (true asks macOS for unrequested Automation access); export_support_bundle -> { dir?: String } (local files only; never uploaded); \
             saga_preflight/saga_execute -> { steps: [step], idempotency_key: String }; \
             Selected Compressor Saga: exactly threshold and limiter_on on one occupied ins_ref; \
             step params are {param,unit,value,expected_before}, inverse value_parameter is value. \
             Preflight returns plan_hash; execute additionally requires confirmed_plan_hash for the selected subsets. \
-            Threshold is raw 0..100 percent and limiter_on is literal boolean; ADR004 opt-in is required. \
+            Threshold is raw 0..100 percent and limiter_on is literal boolean. \
             Selected Channel EQ Saga: exactly two plugins.set_eq_band_verified steps on one occupied EQ ins_ref, \
             band "Peak 1", parameter "frequency"/"gain", units Hz/dB. Params are \
             {band,parameter,unit,value,expected_before,recommendation}; expected_before is actual raw_ax_value. \
@@ -685,7 +689,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             Saga work is ordered best-effort work with compensation; it does not promise \
             all-or-nothing completion or durable recovery. The journal is session-only and \
             cleared when the server session ends, including process restart. \
-            Others -> {}
+            Others -> {}.
             """,
         inputSchema: .object([
             "type": .string("object"),
@@ -714,6 +718,13 @@ struct SystemDispatcher: OperationTraceDispatching {
         cache: StateCache,
         poller: StatePoller? = nil,
         supportBundleExporter: SupportBundleExporter? = nil,
+        requestAutomation: @Sendable () async -> PermissionChecker.PermissionStatus = { await PermissionChecker.requestAutomation() },
+        doctor: @Sendable () async -> SetupDoctor.Report = {
+            await SetupDoctor.runDoctor(
+                arguments: [CommandLine.arguments.first ?? "LogicProMCP", "doctor"],
+                runtime: .production, store: ManualValidationStore(), client: DoctorClient.session.value
+            )
+        },
         targetRegistry: TargetRegistry = TargetRegistry(),
         dialogPresent: @escaping @Sendable () -> Bool = { false },
         sagaJournal: SagaJournal = SagaJournal(),
@@ -911,7 +922,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                     postEventAccess: permissions.postEventAccess,
                     tccPrincipal: permissions.principal?.displayName,
                     tccPrincipalIsSelf: permissions.principal?.isSelf,
-                    tccPrincipalSummary: permissions.principal?.summaryLine
+                    tccPrincipalSummary: permissions.principal?.summaryLine,
+                    accessibilityAnswered: permissions.accessibility
+                        && report[.accessibility]?.detail == AccessibilityChannel.roleUnanswered ? false : nil
                 ),
                 process: .init(
                     memoryMb: Double(String(format: "%.1f", process.memoryMB)) ?? process.memoryMB,
@@ -927,7 +940,31 @@ struct SystemDispatcher: OperationTraceDispatching {
             let json = encodeJSON(health)
             return toolTextResult(json)
 
+        case "doctor":
+            let report: Bool
+            if let value = params["report"] {
+                guard case .bool(let requested) = value else {
+                    return toolInvalidParamsResult("doctor 'report' must be a boolean.")
+                }
+                report = requested
+            } else {
+                report = false
+            }
+            let result = await doctor()
+            let text = report
+                ? result.snapshot?.markdown ?? SetupDoctor.renderHuman(result)
+                : SetupDoctor.renderHuman(result)
+            return toolTextResult(text: text, structured: .object([
+                "operation": .string("system.doctor"), "diagnosis": .string(text)
+            ]))
+
         case "permissions":
+            if let value = params["request"] {
+                guard case .bool(let request) = value else {
+                    return toolInvalidParamsResult("permissions 'request' must be a boolean.")
+                }
+                if request { return Self.permissionsResult(await requestAutomation()) }
+            }
             // The human-readable summary is what an operator wants to read, but a caller needs the
             // states themselves — `health` has always returned them and this command had not, which
             // left it violating its own declared outputSchema (#544).
@@ -1335,15 +1372,29 @@ struct SystemDispatcher: OperationTraceDispatching {
                 // about; polling here would spend five seconds to learn what the drive already said.
                 csVerdict = .couldNotAttempt("the setup drive did not complete")
             case .alreadyConfigured, .configured:
+                // Logic talks when something changes. A surface that was bound before is silent, and its
+                // setup was refused for that silence (Spanish, 13.0.1, S51-langs-es2040). Its port is plugged in anew.
+                // A busy Logic can miss a port that is gone for a moment only (Japanese, 13.0.1, 2 January 2027), so
+                // the second time it stays away longer.
+                var gaps: [Duration?] = [nil]
+                if case .alreadyConfigured = csDrive { gaps = [.milliseconds(300), .milliseconds(1_500)] }
                 var observed = false
-                for _ in 0..<20 {
-                    let conn = await cache.getMCUConnection()
-                    if conn.isConnected, let at = conn.lastFeedbackAt,
-                       csFeedbackBefore.map({ at > $0 }) ?? true {
-                        observed = true
-                        break
+                for gap in gaps where !observed {
+                    if let gap, let failure = await router.replugMCU(gap: gap) {
+                        return await finalizeTrace(toolTextResult(HonestContract.encodeStateC(
+                            error: .portUnavailable, hint: failure,
+                            extras: ["stage": "mcu_restart", "write_attempted": false]
+                        ), isError: true), traceID: csTraceID)
                     }
-                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    for _ in 0..<20 {
+                        let conn = await cache.getMCUConnection()
+                        if conn.isConnected, let at = conn.lastFeedbackAt,
+                           csFeedbackBefore.map({ at > $0 }) ?? true {
+                            observed = true
+                            break
+                        }
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                    }
                 }
                 csVerdict = observed ? .effectObserved : .noEffect
             }
@@ -1700,10 +1751,11 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     "write_attempted": false,
                                 ]
                         )
-                        let proposed = SagaWire.storedOutcome(
+                        let refusal = SagaWire.storedOutcome(
                             from: result,
                             finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite
                         )
+                        let proposed = approvedSessionRepair?.includingStop(refusal) ?? refusal
                         await sagaJournal.finishGateRefusal(
                             journalClaim,
                             cancellationOutcome: proposed
@@ -1792,6 +1844,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 )
                 #endif
                 let verifiedPrefix = await sagaJournal.pausedNames(journalClaim)
+                approvedSessionRepair?.noteStep(verifiedPrefix?.journal.count ?? 0)
                 let nameBatch = approvedSessionRepair?.isNameBatch == true
                 let saga = MutationSaga(
                     targetRegistry: targetRegistry,
@@ -1881,7 +1934,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 else if approval.verifiesReceiverKeepsOnly { proposed = await approval.verifyReceiverKeeps() }
                                 else { proposed = await approval.verifyMatchingNames() }
                                 let (winner, _) = await sagaJournal.finalizeReturningWinner(
-                                    journalClaim, proposed: proposed, verifiedIfCancelled: true
+                                    journalClaim, proposed: approval.includingView(proposed), verifiedIfCancelled: true
                                 )
                                 lease?.release()
                                 let didWin = race.resume(continuation,
@@ -1893,7 +1946,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                             if let approval = approvedSessionRepair, approval.hasMatchingNameGoals {
                                 guard let evidence = await approval.nameGoalEvidence() else {
                                     let (winner, _) = await sagaJournal.finalizeReturningWinner(
-                                        journalClaim, proposed: approval.nameGoalRefusal(prefix: verifiedPrefix), verifiedIfCancelled: true
+                                        journalClaim, proposed: approval.includingView(approval.nameGoalRefusal(prefix: verifiedPrefix)), verifiedIfCancelled: true
                                     )
                                     lease?.release()
                                     let didWin = race.resume(continuation,
@@ -1909,7 +1962,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 guard let reader,
                                       let evidence = await approval.matchingInputGoalEvidence(using: reader) else {
                                     let (winner, _) = await sagaJournal.finalizeReturningWinner(journalClaim,
-                                        proposed: approval.matchingInputGoalRefusal(reader: reader), verifiedIfCancelled: true)
+                                        proposed: approval.includingView(approval.matchingInputGoalRefusal(reader: reader)), verifiedIfCancelled: true)
                                     lease?.release()
                                     let didWin = race.resume(continuation,
                                         returning: toolTextResult(winner.body, isError: winner.isError))
@@ -1928,7 +1981,13 @@ struct SystemDispatcher: OperationTraceDispatching {
                             let checkAvailabilityAtStep = approvedSessionRepair?.hasSingleStepAndGoal == true
                                 && !nameBatch && preflight.passed && verifiedPrefix == nil
                             let availability: [SagaBeforeStateAvailability]
-                            if checkAvailabilityAtStep {
+                            let mixerFailure: Int?
+                            if preflight.passed, verifiedPrefix == nil, let approval = approvedSessionRepair {
+                                mixerFailure = await approval.unreadMixerPrerequisite()
+                            } else { mixerFailure = nil }
+                            if let mixerFailure {
+                                availability = [.init(stepIndex: mixerFailure, state: nil)]
+                            } else if checkAvailabilityAtStep {
                                 availability = []
                             } else if nameBatch, let sampled = approvedSessionRepair?.orderedAvailability {
                                 availability = sampled
@@ -1937,7 +1996,11 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             func rejectIfUnavailable(_ availability: [SagaBeforeStateAvailability]) async -> Bool {
                                 let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan).map { issue in
-                                    approvedSessionRepair?.beforeStateIssue(issue) ?? issue
+                                    if mixerFailure != nil {
+                                        return issue.merging(["reason": "receiver_census",
+                                            "check": approvedSessionRepair?.mixerPrerequisiteCheck ?? ""]) { _, new in new }
+                                    }
+                                    return approvedSessionRepair?.beforeStateIssue(issue) ?? issue
                                 }
                                 let expired = deadlineReached()
                                 guard expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty else { return false }
@@ -1955,12 +2018,11 @@ struct SystemDispatcher: OperationTraceDispatching {
                                         "before_state_availability": SagaWire.availabilityObjects(availability, plan: plan),
                                     ]
                                 )
+                                let refused = SagaWire.storedOutcome(from: result,
+                                    finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite)
                                 let (winner, _) = await sagaJournal.finalizeReturningWinner(
                                     journalClaim,
-                                    proposed: SagaWire.storedOutcome(
-                                        from: result,
-                                        finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite
-                                    ),
+                                    proposed: approvedSessionRepair?.includingView(refused) ?? refused,
                                     verifiedIfCancelled: true
                                 )
                                 lease?.release()
@@ -2039,8 +2101,10 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     }
                                 }
                             }
+                            let expired = deadlineReached()
+                            if nameGoalFailed { finalOutcome.stopReason = "goal_verification_failed" }
                             var proposed = SagaWire.storedOutcome(plan: plan, outcome: finalOutcome,
-                                deadlineExpired: deadlineReached())
+                                deadlineExpired: expired)
                             if let finalNameEvidence, var body = decodedJSONObject(proposed.body) {
                                 body["goal_evidence"] = finalNameEvidence
                                 proposed = .init(body: HonestContract.jsonString(body), isError: proposed.isError)
@@ -2052,7 +2116,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             if let approval = approvedSessionRepair {
                                 proposed = await approval.includingAllocation(proposed)
-                                if nameBatch, finalOutcome.state == .running {
+                                proposed = approval.includingView(proposed)
+                                if nameBatch, !expired, finalOutcome.state == .running {
                                     proposed.checkpoint = .init(approval, finalOutcome)
                                 }
                             }
@@ -2074,7 +2139,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                         Task {
                             let (winner, didTerminalizeTimeout) = await sagaJournal.completeOnTimeout(
                                 journalClaim,
-                                outcome: timeoutBody
+                                outcome: approvedSessionRepair?.includingStop(timeoutBody) ?? timeoutBody
                             )
                             race.resume(
                                 continuation,
@@ -2906,232 +2971,8 @@ struct SystemDispatcher: OperationTraceDispatching {
 
     private static func helpText(for category: String) -> String {
         switch category {
-        case "transport":
-            return """
-                logic_transport commands:
-                  play              -> {} — Start playback
-                  stop              -> {} — Stop playback
-                  record            -> {} — Start recording
-                  pause             -> {} — Pause playback
-                  rewind            -> {} — Rewind
-                  fast_forward      -> {} — Fast forward
-                  toggle_cycle      -> {} — Toggle cycle/loop mode
-                  toggle_metronome  -> {} — Toggle metronome
-                  toggle_count_in   -> {} — Toggle count-in
-                  toggle_autopunch  -> {} — Toggle Autopunch
-                  set_tempo         -> { tempo: Float } — Set BPM (5-990)
-                  goto_position     -> { bar: Int (1..43201) } or { position: String } — bar.beat.sub.tick or HH:MM:SS:FF SMPTE
-
-                Legacy set_cycle_range is unsupported on Logic 13 and returns State C not_implemented without writing.
-
-                Read state via resource: logic://transport/state
-                """
-
-        case "tracks":
-            return """
-                logic_tracks commands:
-                  select            -> { index: Int } or { name: String }
-                  create_audio      -> {} — New audio track
-                  create_instrument -> {} — New software instrument track
-                  create_drummer    -> {} — New Drummer track
-                  create_external_midi -> {} — New external MIDI track
-                  delete            -> { index: Int }
-                  duplicate         -> { index: Int }
-                  rename            -> { index: Int, name: String }
-                  mute              -> { index: Int, enabled: Bool }
-                  solo              -> { index: Int, enabled: Bool }
-                  arm               -> { index: Int, enabled: Bool } — idempotent (reads checkbox state)
-                  arm_only          -> { index: Int } — disarms others, arms target; returns error on partial disarm failure
-                  record_sequence   -> { bar?: Int, notes: "pitch,offsetMs,durMs[,vel[,ch]];...", tempo?: Float }
-                                       v3.0.8 SMF-import: generates a MIDI file, forces playhead to bar 1, imports via AX menu.
-                                       Creates a new track per call; if Logic imports GM Device / External MIDI lanes,
-                                       returns audibility_unverified instead of claiming audible success.
-                                       Response: { created_track, recorded_to_track, instrument }. `instrument` is always
-                                       `"not-attempted"` (or `"ignored:<legacy instrument_path>"` for clients still sending the
-                                       removed param). Callers that want a specific patch call set_instrument separately on a Software Instrument track — see
-                                       CHANGELOG v3.0.8 for the selectTrackViaAX limitation on fresh SMF-created tracks.
-                  set_automation    -> { index: Int, mode: String } (read/write/touch/latch/trim; independent readback required for State A)
-                  set_instrument    -> { index: Int, path: String } OR { index: Int, category: String, preset: String }
-                  list_library      -> { mode?: "ax"|"disk" } — ax reads the first 200 rows Logic shows and says how many there are; disk lists the factory Library on disk
-                  scan_library      -> {} — lists Logic's Instrument .patch files on disk (user and app bundle); Logic is not touched
-                  resolve_path      -> { path: String } — Cache-backed Library lookup
-                  scan_plugin_presets -> { submenuOpenDelayMs?: Int } — Focused plugin Setting-menu scan; { mode: "disk", plugin: String } reads .pst files
-
-                Read state via resources: logic://tracks, logic://tracks/{index}
-                """
-
-        case "mixer":
-            return """
-                logic_mixer commands:
-                  set_volume        -> { track: Int, level_db: "-6.0" } (dB as Logic writes it, "-∞" is silence)
-                  set_pan           -> { track: Int, value: Float } (-1.0 to 1.0)
-                  set_master_volume -> { level_db: "-6.0" } — Logic's Master strip, which the Mixer must show; the reply names it
-                  bank              -> { direction: "left"|"right", count?: Int (1-31) } — MCU bank window; State A from the LCD upper row
-
-                Read state via resource: logic://mixer
-                """
-
-        case "midi":
-            return """
-                logic_midi commands:
-                  send_note         -> { note: Int, velocity: Int, channel: Int, duration_ms: Int }
-                  send_chord        -> { notes: [Int], velocity: Int, channel: Int, duration_ms: Int }
-                  send_cc           -> { controller: Int, value: Int, channel: Int }
-                  send_program_change -> { program: Int, channel: Int }
-                  send_pitch_bend   -> { value: Int, channel: Int } (0 to 16383, center=8192)
-                  send_aftertouch   -> { value: Int, channel: Int }
-                  send_sysex        -> { bytes: [Int] } or { data: String } (≤1024 bytes)
-                  play_sequence     -> { notes: "pitch,offsetMs,durMs[,vel[,ch]];..." } — tight rhythm (≤256 events)
-                  list_ports        -> {} — same data as logic://midi/ports (prefer resource for polling)
-                  create_virtual_port -> { name: String }
-                  step_input        -> { note: Int, duration: String|Int }
-                  mmc_play          -> {}
-                  mmc_stop          -> {}
-                  mmc_record        -> {}
-                  mmc_locate        -> { bar: Int } or { time: "HH:MM:SS:FF" }
-
-                Read ports via resource: logic://midi/ports
-                """
-
-        case "edit":
-            return """
-                logic_edit commands:
-                  undo              -> {} — Undo last action
-                  redo              -> {} — Redo last undone action
-                  cut               -> {} — Cut selection
-                  copy              -> {} — Copy selection
-                  paste             -> {} — Paste at playhead
-                  delete            -> {} — Delete selection
-                  select_all        -> {} — Select all
-                  split             -> {} — Split at playhead
-                  join              -> {} — Join selected regions
-                  quantize          -> { value: String } ("1/4", "1/8", "1/16")
-                  bounce_in_place   -> {} — Bounce selection to audio
-                  normalize         -> {} — Normalize audio
-                  duplicate         -> { scope?: "selection" | "all_regions" } — Defaults to selection
-                  toggle_step_input -> {} — Toggle Step Input Keyboard
-                """
-
-        case "navigate":
-            return """
-                logic_navigate commands:
-                  goto_bar          -> { bar: Int }
-                  goto_marker       -> { index: Int } or { name: String }
-                  create_marker     -> { name: String }
-                  delete_marker     -> { index: Int }
-                  rename_marker     -> { index: Int, name: String } — independent readback required for State A
-                  zoom_to_fit       -> {}
-                  set_zoom          -> { level: String } ("in", "out", "fit")
-                  toggle_view       -> { view: String } (mixer, piano_roll, score,
-                                       step_editor, library, inspector, automation)
-                """
-
-        case "project":
-            return """
-                logic_project commands:
-                  new               -> {} — Create new project
-                  open              -> { path: String } — Open .logicx file
-                  save              -> {} — Save current project
-                  save_as           -> { path: String } — Save to new path
-                  close             -> {} — Close project
-                  bounce            -> {} — Unsupported standalone route; returns terminal State C before UI
-                  get_regions       -> {} — Read visible arrange regions with complete=false scope metadata
-                  export_plan       -> { projects, output_root, artifacts? } — Dry-run export manifest plan
-                  export_run        -> { projects, output_root, artifacts?, confirmed: true } — Guarded automated artifact production
-                  export_resume     -> { projects, output_root, artifacts?, confirmed: true } — Resume known-path artifacts
-                  launch            -> {} — Launch Logic Pro
-                  quit              -> {} — Quit Logic Pro
-
-                Read project info via resource: logic://project/info
-                """
-
-        case "audio":
-            return """
-                logic_audio commands:
-                  analyze_file      -> { path: String, output_root?: String,
-                                         min_duration_seconds?: Float,
-                                         expected_duration_seconds?: Float,
-                                         max_duration_drift_seconds?: Float,
-                                         min_file_size_bytes?: Int,
-                                         max_input_file_size_bytes?: Int,
-                                         max_input_duration_seconds?: Float,
-                                         max_decoded_frames?: Int,
-                                         max_peak_dbfs?: Float,
-                                         near_silence_dbfs?: Float,
-                                         max_silence_ratio?: Float,
-                                         expected_sample_rate?: Int,
-                                         expected_channel_count?: Int }
-                                       Read-only analysis of an absolute audio artifact path.
-                """
-
-        case "plugins":
-            return """
-                logic_plugins commands:
-                  get_inventory     -> { track: Int } — Read a drift-safe insert chain
-                  get_host_parameter_manifest -> { target_ref: String (occupied ins_ reference),
-                                                   expected_build_fingerprint: String }
-                                                 — Read an unapproved Controls-view manifest; never write-qualified
-                  get_param_verified -> { target_ref: String (occupied ins_ reference), param: String,
-                                          unit?: String } — Read one qualified parameter without audio mutation
-                    Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; none grants a write method.
-                    Compressor circuit_type, auto_gain, and distortion are read-only current strings; they do not open the popups or claim complete choice lists.
-                  set_param_verified -> { track: Int, insert: Int, plugin: String,
-                                          param: String, value: Float, unit: String,
-                                          mode: "duplicate_applyback",
-                                          project_expected_path: String }
-                  set_eq_band_verified -> { track: Int, insert: Int, band: String,
-                                             parameter: String, value: Float,
-                                             unit: "raw_ax_value"|"Hz"|"dB"|"Q",
-                                             mode: "duplicate_applyback",
-                                             project_expected_path: String }
-                  insert_verified   -> { track: Int, insert: Int,
-                                         plugin: "Gain"|"Channel EQ"|"Compressor",
-                                         mode: "duplicate_applyback",
-                                         project_expected_path: String }
-
-                Verified writes return State A only after AX readback matches.
-                """
-
-        case "system":
-            return """
-                logic_system commands:
-                  health            -> {} — Channel status + cache info
-                  permissions       -> {} — macOS permission status
-                  refresh_cache     -> {} — Force AX re-poll
-                  export_support_bundle -> { dir?: String } — Write privacy-safe local diagnostics; never upload
-                  list_recent_traces -> { limit?: Int } — List recent in-process operation traces
-                  get_trace         -> { trace_id: String } — Read one in-process operation trace
-                  clear_traces      -> { confirmed: Bool } — Clear diagnostic evidence; requires confirmed:true
-                  saga_preflight    -> { steps: [step], idempotency_key: String } — Validate and inspect before-state availability; writes 0
-                  saga_execute      -> { steps: [step], idempotency_key: String, confirmed_plan_hash?: String } — Execute ordered steps with evidence and compensation
-                                      Selected Compressor subset: threshold + limiter_on, same occupied ins_ref,
-                                      params {param,unit,value,expected_before}; preflight plan_hash must be explicitly confirmed.
-                                      Raw threshold 0..100 percent; limiter_on literal boolean. Existing ADR004 opt-in required.
-                                      Selected EQ subset: two plugins.set_eq_band_verified steps on one occupied EQ ins_ref,
-                                      band "Peak 1", parameter "frequency"/"gain", units Hz/dB; params
-                                      {band,parameter,unit,value,expected_before,recommendation}. expected_before is raw_ax_value.
-                                      Same recommendation {artifact_fingerprint,center_hz,gain_db,q} on both steps,
-                                      distinct from approved targets and bound into the explicitly confirmed plan_hash.
-                                      Forward verification uses actual host display; owned inverse uses raw_ax_value. Q is not applied.
-                                      No automatic recommendation mapping, guessed conversion or all-EQ application.
-                  saga_status       -> { idempotency_key: String } — Read the session journal
-                  saga_cancel       -> { idempotency_key: String } — Request cancellation; State B until unwind is journaled, then terminal status carries its outcome
-                  help              -> { category: String } — Param docs per category
-
-                step = { operation_id: String, target_ref?: String, params: Object,
-                         expected_inverse: { operation_id: String, value_parameter: String } }
-
-                Saga execution is ordered best-effort work with compensation. It does not promise
-                all-or-nothing completion or durable recovery. The session journal is cleared when
-                the server session ends, including process restart.
-
-                Categories: transport, tracks, mixer, midi, edit, navigate, project, audio, plugins, system
-
-                Read health via resource: logic://system/health
-
-                Legacy manual-channel records do not qualify unattended execution.
-                List/revoke compatibility records with the standalone CLI only for readback or cleanup.
-                """
+        case "transport", "tracks", "mixer", "midi", "edit", "navigate", "project", "audio", "plugins", "system":
+            return CommandSchemaProjection.helpSection(tool: "logic_\(category)")
 
         default:
             return """

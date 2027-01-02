@@ -1205,7 +1205,7 @@ struct Issue967OwnedAuxLifecycleTests {
             #expect(await context.appendArrangeTrack(for: proof).status == .appended)
             await sample.arm()
             let first = Task { await context.initializeInputBus(for: proof, destination: 2) }
-            await sample.waitUntilPaused()
+            try await waitForEntry(of: first) { await sample.waitUntilPaused() }
             let count = await sample.count
             let actions = f.mouseEvents
             let overlap = await context.initializeInputBus(for: proof, destination: destination)
@@ -2400,7 +2400,7 @@ struct Issue967OwnedAuxLifecycleTests {
             let context = try f.context(waitForNextSample: { await sample.sample() })
             await sample.arm()
             let first = Task { await context.create() }
-            await sample.waitUntilPaused()
+            try await waitForEntry(of: first) { await sample.waitUntilPaused() }
             let overlap = await context.create()
             let reads = await sample.count
             await sample.resume()

@@ -93,20 +93,41 @@ def key_ups(clock, rows, zones, layout, phase=0):
     return ends
 
 
+def voice_stops(clock, rows, zones, layout, ends, length):
+    """Allocate before mixing so stealing also cuts a voice already in the buffer.
+    Equal ranks use onset order. Quietest means velocity for equal-level samples.
+    The probe identifies the victim, not a possible de-click fade.
+    """
+    live, stops = [], []
+    for i, (a, _, key, velocity) in enumerate(rows):
+        on = clock.sample(a)
+        live = [n for n in live if stops[n] > on]
+        if len(live) == POLYPHONY:
+            # Logic 13.0.1 dropped the lowest velocity at equal sample levels.
+            victim = min(live, key=lambda n: rows[n][3])
+            stops[victim] = on
+            live.remove(victim)
+        zone = zones[int(layout[0, key, velocity])]
+        end = ends[i] + length
+        stops.append(end if zone.loop else min(end, on + len(zone.wave)))
+        live.append(i)
+    return stops
+
+
 def render(clock, rows, zones, layout, size, release=0., phase=0, window=None, mono=False):
     """rows (start tick, end tick, key, velocity) -> what Logic bounces for this part, before the file's rounding."""
-    waves = {}; out = np.zeros(size if mono else (size, 2)); length = release_samples(release); sounding = []
+    waves = {}; out = np.zeros(size if mono else (size, 2)); length = release_samples(release)
+    rows = sorted(rows)
     ends = key_ups(clock, rows, zones, layout, phase)
-    for (a, b, key, velocity), off in zip(sorted(rows), ends):
+    stops = voice_stops(clock, rows, zones, layout, ends, length)
+    for (a, b, key, velocity), off, stop in zip(rows, ends, stops):
         on = clock.sample(a)
-        z = int(layout[0, key, velocity]); end = off + length if zones[z].loop else min(off + length, on + len(zones[z].wave))
-        sounding = [e for e in sounding if e > on] + [end]   # a recording without a loop gives its voice back when it is over (LB-15)
-        if len(sounding) > POLYPHONY:raise ValueError('more than 16 voices: which one Logic drops is not measured')
+        z = int(layout[0, key, velocity])
         if window and not any(on < w1 and off + length > w0 for w0, w1 in window):continue
         wave = waves.get(z)
         if wave is None:wave = waves[z] = (zones[z].wave.mean(1) if mono else zones[z].wave).astype('float64')
         env = envelope(on, off, length, phase) * gain(velocity)
-        y = sample(zones[z], wave, key, len(env)); y = y * (env if mono else env[:, None]); n = min(len(y), size - on)
+        y = sample(zones[z], wave, key, len(env)); y = y * (env if mono else env[:, None]); n = min(len(y), size - on, stop - on)
         if n > 0:out[on:on + n] += y[:n]
     return out
 
