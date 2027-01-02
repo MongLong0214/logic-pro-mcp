@@ -102,10 +102,12 @@ Not verified: Logic Pro 12.x and earlier; Logic Pro Creator Studio and macOS 27 
 - `logic_system permissions {request: true}` asks macOS for the Automation permission from inside the server, only when it is missing, and says what macOS answered. We have not seen macOS's question itself come up; the permission was present on our Mac (#2051).
 - `logic_system help` lists every command with all its parameters and says where `confirmed: true` is needed. The tool descriptions name these commands too. Reported by @Dustking333 (#2073).
 - A Dock that hides itself no longer stops the server's clicks while it shows.
+- A command for the control bar that comes right after another one is no longer refused with `readback_unavailable` while Logic draws the bar anew, such as `toggle_count_in` after `toggle_metronome`.
 - `setup_control_surface` can be called again for a surface that is already set up (#2040).
 
 ### Verifying a download
 
+- Every row of the command table passed in each of the ten languages of Logic Pro, on the published file (#1697, #1028).
 - GitHub attests every file of a release before it becomes public, outside the release page. `gh attestation verify` shows which workflow, tag and commit a file came from; the README says how (#816).
 - `docs/qualification/SCOPE.md` says what the release check covers and what it does not (#284).
 - The numbers of tools, resources and commands in `server.json` and on the website come from the server's own listing (#2062).
