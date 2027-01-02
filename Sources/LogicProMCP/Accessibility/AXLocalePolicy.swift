@@ -681,16 +681,16 @@ enum AXLocalePolicy {
 
     static let regionExpanded = LabelSet(
         canonical: "Expanded",
-        variants: ["Erweitert", "Ampliado", "Développé", "Espansa", "展開済み", "확장됨", "Expandida", "已展开", "已展開"],
+        variants: ["Erweitert", "Expandido", "Développé", "Espansa", "展開済み", "확장됨", "Expandida", "已展开", "已展開"],
         rationale: "Region inspector General section and Smart Tempo choices (#304).",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Expanded#value"
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Expanded#value"
     )
 
     static let regionCollapsed = LabelSet(
         canonical: "Collapsed",
-        variants: ["Reduziert", "Contraído", "Condensé", "Contratto", "非表示", "축소됨", "Contraída", "已折叠", "已收合"],
+        variants: ["Reduziert", "Contraído", "Condensé", "Contratto", "非表示", "축소됨", "Contraída", "已收起", "已收合"],
         rationale: "Region inspector General section and Smart Tempo choices (#304).",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Collapsed#value"
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Collapsed#value"
     )
 
     static let deleteManualFlexMarkers = LabelSet(

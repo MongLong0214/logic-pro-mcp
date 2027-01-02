@@ -349,7 +349,9 @@ def run(it, passed, failures):
             require(owned(it, window) and not it.overlays(), "cannot prepare second event")
             create, = [e for e, _ in it.ax.walk(window, 10) if it.get(e, "AXRole") == "AXButton"
                        and (it.get(e, "AXDescription") or "").casefold() in
-                       ("create new tempo event", "새로운 템포 이벤트 생성")]
+                       ("create new tempo event", "새로운 템포 이벤트 생성", "neues tempo-event erzeugen", "crear evento de tempo",
+                        "créer un évènement de tempo", "crea nuovo evento di ritmo", "新規テンポイベントを作成します",
+                        "criar um novo evento de andamento", "创建新速度事件", "製作新的拍速事件")]
             it.ax.perform(create, "AXPress")
             time.sleep(1)
         before = stable()
@@ -409,11 +411,18 @@ def select_region(it, region):
     require(flags == [item == region for item in regions], ("selection", flags))
 
 
+def is_audio(it, item):
+    # Italian, Portuguese and Traditional Chinese Logic publishes no help; the fixture's two recordings are named v030-.
+    text = it.get(item, "AXHelp")
+    return it.L.matches(text, "regionKindAudio") if text else (it.get(item, "AXDescription") or "").startswith("v030-")
+
+
 def midi_refusal(it):
     from probe_305 import foreground_tracks
     it.tracks = it.window()
     foreground_tracks(it, it.tracks)
-    midi = next(e for e in it.regions() if it.L.matches(it.get(e, "AXHelp"), "regionKindMidi"))
+    midi = next(e for e in it.regions() if (it.L.matches(it.get(e, "AXHelp"), "regionKindMidi") if it.get(e, "AXHelp")
+                                            else not is_audio(it, e)))
     select_region(it, midi)
     before = it.read_regions()
     reply, failed = it.call("edit.region_tempo", dict(flex=True, confirmed=True))
@@ -442,7 +451,7 @@ def region_trials(it, points, passed, failures):
     from probe_305 import foreground_tracks
     it.tracks = it.window()
     foreground_tracks(it, it.tracks)
-    audio = [e for e in it.regions() if it.L.matches(it.get(e, "AXHelp"), "regionKindAudio")]
+    audio = [e for e in it.regions() if is_audio(it, e)]
     target, = [e for e in audio if it.get(e, "AXDescription") == "v030-tone2"]
     peer = next(e for e in audio if e != target)
     select_region(it, target)

@@ -13,11 +13,11 @@
   "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 216, "unmeasured": 0, "retired": 1, "not_measured_on_current": 399},
   "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 230, "unmeasured": 1, "retired": 1, "not_measured_on_current": 400},
   "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 1, "retired": 1, "not_measured_on_current": 399},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 1, "retired": 1, "not_measured_on_current": 400},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 2, "retired": 1, "not_measured_on_current": 400},
   "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 231, "unmeasured": 2, "retired": 1, "not_measured_on_current": 400},
   "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 10, "retired": 1, "not_measured_on_current": 400},
   "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 250, "unmeasured": 9, "retired": 1, "not_measured_on_current": 400},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 231, "unmeasured": 1, "retired": 1, "not_measured_on_current": 400},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 230, "unmeasured": 2, "retired": 1, "not_measured_on_current": 400},
   "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 232, "unmeasured": 12, "retired": 1, "not_measured_on_current": 400}
  },
  "labels": {
@@ -4550,19 +4550,19 @@
   },
   "regionCollapsed": {
    "canonical": "Collapsed",
-   "variants": ["Reduziert", "Contraído", "Condensé", "Contratto", "非表示", "축소됨", "Contraída", "已折叠", "已收合"],
+   "variants": ["Reduziert", "Contraído", "Condensé", "Contratto", "非表示", "축소됨", "Contraída", "已收起", "已收合"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Collapsed", "ko-KR": "strings:ko:ships_up_to_case:축소됨", "ja-JP": "strings:ja:ships_up_to_case:非表示", "de-DE": "strings:de:ships_up_to_case:Reduziert", "es-ES": "strings:es:ships_up_to_case:Contraído", "fr-FR": "strings:fr:ships_up_to_case:Condensé", "it-IT": "strings:it:ships_up_to_case:Contratto", "pt-BR": "strings:pt:ships_up_to_case:Contraída", "zh-CN": "strings:zh_CN:ships_up_to_case:已折叠", "zh-TW": "strings:zh_TW:ships_up_to_case:已收合"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "unmeasured", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Collapsed", "ko-KR": "strings:ko:ships_up_to_case:축소됨", "ja-JP": "strings:ja:ships_up_to_case:非表示", "de-DE": "strings:de:ships_up_to_case:Reduziert", "es-ES": "strings:es:ships_up_to_case:Contraído", "fr-FR": "strings:fr:ships_up_to_case:Condensé", "it-IT": "strings:it:ships_up_to_case:Contratto", "pt-BR": "strings:pt:ships_up_to_case:Contraída", "zh-TW": "strings:zh_TW:ships_up_to_case:已收合"}
   },
   "regionExpanded": {
    "canonical": "Expanded",
-   "variants": ["Erweitert", "Ampliado", "Développé", "Espansa", "展開済み", "확장됨", "Expandida", "已展开", "已展開"],
+   "variants": ["Erweitert", "Expandido", "Développé", "Espansa", "展開済み", "확장됨", "Expandida", "已展开", "已展開"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Expanded", "ko-KR": "strings:ko:ships_up_to_case:확장됨", "ja-JP": "strings:ja:ships_up_to_case:展開済み", "de-DE": "strings:de:ships_up_to_case:Erweitert", "es-ES": "strings:es:ships_up_to_case:Ampliado", "fr-FR": "strings:fr:ships_up_to_case:Développé", "it-IT": "strings:it:ships_up_to_case:Espansa", "pt-BR": "strings:pt:ships_up_to_case:Ampliado", "zh-CN": "strings:zh_CN:ships_up_to_case:已展开", "zh-TW": "strings:zh_TW:ships_up_to_case:已展開"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "unmeasured", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Expanded", "ko-KR": "strings:ko:ships_up_to_case:확장됨", "ja-JP": "strings:ja:ships_up_to_case:展開済み", "de-DE": "strings:de:ships_up_to_case:Erweitert", "fr-FR": "strings:fr:ships_up_to_case:Développé", "it-IT": "strings:it:ships_up_to_case:Espansa", "pt-BR": "strings:pt:ships_up_to_case:Expandida", "zh-CN": "strings:zh_CN:ships_up_to_case:已展开", "zh-TW": "strings:zh_TW:ships_up_to_case:已展開"}
   },
   "regionFlex": {
    "canonical": "Flex",
