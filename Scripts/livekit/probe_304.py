@@ -412,17 +412,18 @@ def select_region(it, region):
 
 
 def is_audio(it, item):
-    # Italian, Portuguese and Traditional Chinese Logic publishes no help; the fixture's two recordings are named v030-.
+    # In Italian, Portuguese and Traditional Chinese the help names no kind; the fixture's two recordings are named v030-.
     text = it.get(item, "AXHelp")
-    return it.L.matches(text, "regionKindAudio") if text else (it.get(item, "AXDescription") or "").startswith("v030-")
+    if any(it.L.matches(text, k) for k in ("regionKindMidi", "regionKindDrummer")):
+        return False
+    return it.L.matches(text, "regionKindAudio") or (it.get(item, "AXDescription") or "").startswith("v030-")
 
 
 def midi_refusal(it):
     from probe_305 import foreground_tracks
     it.tracks = it.window()
     foreground_tracks(it, it.tracks)
-    midi = next(e for e in it.regions() if (it.L.matches(it.get(e, "AXHelp"), "regionKindMidi") if it.get(e, "AXHelp")
-                                            else not is_audio(it, e)))
+    midi = next(e for e in it.regions() if it.L.matches(it.get(e, "AXHelp"), "regionKindMidi") or not is_audio(it, e))
     select_region(it, midi)
     before = it.read_regions()
     reply, failed = it.call("edit.region_tempo", dict(flex=True, confirmed=True))

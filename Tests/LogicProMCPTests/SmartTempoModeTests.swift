@@ -85,10 +85,10 @@ struct Issue304SmartTempoModeTests {
         return try #require(decodedJSONObject(result.message))
     }
 
-    @Test("a region without help is taken by its Flex box, as in Italian; without the box nothing is set", arguments: [true, false])
+    @Test("a region whose help names no kind is taken by its Flex box, as in Italian; without it nothing is set", arguments: [true, false])
     func regionWithoutHelp(flexBox: Bool) async throws {
         let f = fixture()
-        f.b.setAttribute(f.regions[0], "AXHelp", "")
+        f.b.setAttribute(f.regions[0], "AXHelp", "Regione")
         if !flexBox { f.b.setAttribute(f.algorithm, "AXDescription", "Pitch Source") }
         let reply = try await visit(f, ["flex": "false", "confirmed": "true"])
         #expect(reply["state"] as? String == (flexBox ? "A" : "C"))

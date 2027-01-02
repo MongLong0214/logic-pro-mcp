@@ -10,10 +10,10 @@ extension AccessibilityChannel {
     static func regionTempoTarget(_ scope: QuantizeScope, _ ax: AXHelpers.Runtime) throws -> AXUIElement {
         guard scope.selected.count == 1, let item = scope.selected.first,
               try selectedRegionsVisible(scope, ax) else { throw quantizeFailure("one_selected_audio_region") }
-        // Italian, Portuguese and Traditional Chinese Logic publishes no help, so a region does not tell its kind
-        // there. The inspector does: only an audio region has the Flex box, and nothing is set without it.
+        // In Italian, Portuguese and Traditional Chinese a region's help does not name its kind. The inspector
+        // does: only an audio region has the Flex box, and nothing is set without it.
         let help = try quantizeString(item, "AXHelp", ax, stage: "region_help") ?? ""
-        guard help.isEmpty || classifyRegionKind(name: "", help: help) == "audio" else {
+        guard ["audio", "unknown"].contains(classifyRegionKind(name: "", help: help)) else {
             throw quantizeFailure("one_selected_audio_region")
         }
         return item
