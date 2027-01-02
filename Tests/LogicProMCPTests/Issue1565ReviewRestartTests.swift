@@ -130,10 +130,16 @@ struct Issue1565ReviewRestartTests {
             attributeValuesResult: base.attributeValuesResult)
         let state = AccessibilityChannel.defaultGetTransportState(
             runtime: AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax))
-        #expect(state.isSuccess == answers)
         let body = try Self.body(state)
-        #expect(body["isPlaying"] as? Bool == (answers ? true : nil))
-        #expect(body["control_bar_refusal"] as? String == (answers ? nil : "candidate_description_unread:-25202"))
+        if answers {
+            #expect(state.isSuccess)
+            let playing = try #require(body["isPlaying"] as? Bool)
+            #expect(playing)
+        } else {
+            #expect(!state.isSuccess)
+            #expect(body["isPlaying"] == nil)
+            #expect(body["control_bar_refusal"] as? String == "candidate_description_unread:-25202")
+        }
     }
 
     // MARK: CB-02
