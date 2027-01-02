@@ -75,7 +75,7 @@ Not verified: Logic Pro 12.x and earlier; Logic Pro Creator Studio and macOS 27 
 - NI Raum, iZotope Vinyl and iZotope Trash can be set in French Logic, which puts a space before the colon of a parameter name. Until now their value came back empty and a change was refused (#306, #1697).
 - The other Flex Pitch edits of a closed project are proved by sound: gain, move, start, end, vibrato, drift, split and join (#305).
 - Moving or resizing a note leaves its neighbours in place (#305).
-- Plug-ins with more than 128 parameters are read, compared, changed and undone to the end. When the reading stops before it, the answer says so and why. Reported by @Dustking333 (#2066).
+- Plug-ins with more than 128 parameters are read, compared, changed and undone to the end. When the reading stops before it, the answer says so and why. Reported by @Dustking333 (#2066), who read all 495 parameters of Nectar 4 with it on macOS 27.3.1.
 - Plug-ins whose long name Logic shortens in the Mixer, such as Guitar Rig 7 FX, can be read, changed and undone with the parameter commands. Until now they were refused with `surface_not_applicable` (#2066).
 
 ### Reading and notices
