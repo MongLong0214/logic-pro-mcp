@@ -68,7 +68,7 @@ Not verified: Logic Pro 12.x and earlier; Logic Pro Creator Studio and macOS 27 
 - `project.tempo_mode` reads and changes Keep, Adapt and Automatic (#304).
 - `edit.region_tempo` reads and changes Flex and Smart Tempo of the selected audio region. Manual flex markers are deleted only with `delete_flex_markers: true` (#304).
 - The Tempo List is read and its events are edited in all ten languages (#304).
-- `set_tempo` and `set_tempo_event` work while Logic replaces the rows of the open Tempo List. Reported by @Dustking333 (#2074).
+- `set_tempo` and `set_tempo_event` work while Logic replaces the rows of the open Tempo List. Reported by @Dustking333 (#2074), who also ran `set_tempo` on macOS 27.3.1 in Japanese: 110 to 111 BPM and back, each read back.
 - An open Flex Pitch editor is recognised in all ten languages (#1028).
 - iZotope Vinyl (Input Gain) and Trash (Global Mix) can be set, checked and undone, each for the one build that was measured (#306).
 - The Channel EQ commands and the plug-in parameter commands find the parameters in Simplified and Traditional Chinese Logic, which writes a full-width colon after their names (#1697, #1028).
