@@ -2187,7 +2187,7 @@
   "resources": {
     "locales": ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"],
     "keyCount": 10146,
-    "digest": "2e18a6f2b020ec42c2e61148ed8bec4c9e7741b8050bee0c286604bccb368189"
+    "digest": "1975d53166237d4720987909760118129591e93c753ff2097bdbe1c058e429e4"
   },
   "commands": [
     {"id": "globalMenuItemCall:Logic Pro/Settings/General…:1", "role": "AXMenuItem", "conditional": false, "ancestry": {"en-US": ["Logic Pro", "Settings"], "ko-KR": ["Logic Pro", "설정"], "ja-JP": ["Logic Pro", "設定"], "de-DE": ["Logic Pro", "Projekteinstellungen"], "es-ES": ["Logic Pro", "Ajustes"], "fr-FR": ["Logic Pro", "Réglages"], "it-IT": ["Logic Pro", "Impostazioni"], "pt-BR": ["Logic Pro", "Ajustes"], "zh-CN": ["Logic Pro", "设置"], "zh-TW": ["Logic Pro", "設定"]}, "keys": [["Localizable.strings", "General…"]], "labels": {"en-US": "General…", "ko-KR": "일반…", "ja-JP": "一般…", "de-DE": "Allgemein …", "es-ES": "General…", "fr-FR": "Générales…", "it-IT": "Generali…", "pt-BR": "Geral…", "zh-CN": "通用…", "zh-TW": "一般⋯"}},
@@ -6156,11 +6156,11 @@
     "regionCollapsed": {
       "keys": [
         {
-          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Collapsed#value",
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Collapsed#value",
           "value": "Collapsed"
         }
       ],
-      "labels": {"en-US": ["Collapsed"], "ko-KR": ["축소됨"], "ja-JP": ["非表示"], "de-DE": ["Reduziert"], "es-ES": ["Contraído"], "fr-FR": ["Condensé"], "it-IT": ["Contratto"], "pt-BR": ["Contraída"], "zh-CN": ["已折叠"], "zh-TW": ["已收合"]},
+      "labels": {"en-US": ["Collapsed"], "ko-KR": ["축소됨"], "ja-JP": ["非表示"], "de-DE": ["Reduziert"], "es-ES": ["Contraído"], "fr-FR": ["Condensé"], "it-IT": ["Contratto"], "pt-BR": ["Contraída"], "zh-CN": ["已收起"], "zh-TW": ["已收合"]},
       "areas": [],
       "roles": [],
       "locations": {}
@@ -6168,11 +6168,11 @@
     "regionExpanded": {
       "keys": [
         {
-          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Expanded#value",
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Expanded#value",
           "value": "Expanded"
         }
       ],
-      "labels": {"en-US": ["Expanded"], "ko-KR": ["확장됨"], "ja-JP": ["展開済み"], "de-DE": ["Erweitert"], "es-ES": ["Ampliado"], "fr-FR": ["Développé"], "it-IT": ["Espansa"], "pt-BR": ["Expandida"], "zh-CN": ["已展开"], "zh-TW": ["已展開"]},
+      "labels": {"en-US": ["Expanded"], "ko-KR": ["확장됨"], "ja-JP": ["展開済み"], "de-DE": ["Erweitert"], "es-ES": ["Expandido"], "fr-FR": ["Développé"], "it-IT": ["Espansa"], "pt-BR": ["Expandida"], "zh-CN": ["已展开"], "zh-TW": ["已展開"]},
       "areas": [],
       "roles": [],
       "locations": {}
