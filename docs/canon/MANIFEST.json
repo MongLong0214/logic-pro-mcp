@@ -114,7 +114,7 @@
     "index/stringsdict.tsv": "7051da4b0c87e861f9b75e0c2fea034c86d3902443679ecb0f10a6322a4f4300",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "ledger/casefold.tsv": "bf0cef877acbd58fc3b3fa9ff7de00db29abf7318134fb1791c30bb12ce4427d",
-    "ledger/presence.tsv": "4f9eca892bffdeae7513cc50b9e7a4c1267ea7e87f37cba92604475727ad7a90"
+    "ledger/presence.tsv": "aa31a8fde7ef1d350183d001a1e5b826b0cbabedb95ab49cbc6e2fa341c62a7e"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -205,7 +205,7 @@
       "-": 3,
       "de": 963,
       "en": 935,
-      "es": 938,
+      "es": 939,
       "fr": 937,
       "it": 936,
       "ja": 933,
