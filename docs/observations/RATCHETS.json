@@ -6235,10 +6235,6 @@
       "zh-TW→system.preferences"
     ],
     "undocumented_variants": [
-      "automationModeRead→Lesen",
-      "automationModeTouch→Toucher",
-      "automationModeWrite→Écriture",
-      "automationModeWrite→寫入",
       "createTrackStackMenuItem→Spurstapel erzeugen …",
       "cycleRangeEnd→끝",
       "headerPanHint→팬",
@@ -6249,6 +6245,8 @@
       "projectOrSectionMenuItem→Project or Section...",
       "projectOrSectionMenuItem→프로젝트 또는 섹션...",
       "projectPickerWindow→choose project",
+      "regionCollapsed→已收起",
+      "regionExpanded→Expandido",
       "regionKindDrummer→드러머",
       "regionKindDrummer→세션 플레이어",
       "sendLevelKnobHelpKeyword→Potentiomètre Niveau d’envoi",
@@ -6278,6 +6276,7 @@
         "transportRecordArmExclusion"
       ],
       "es-ES": [
+        "regionExpanded",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
@@ -6312,6 +6311,7 @@
         "transportRecordArmExclusion"
       ],
       "zh-CN": [
+        "regionCollapsed",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
@@ -6637,12 +6637,24 @@
     "undocumented_variants": {
       "date": "2027-01-02",
       "members": [
-        "automationModeRead→Lesen",
-        "automationModeTouch→Toucher",
-        "automationModeWrite→Écriture",
-        "automationModeWrite→寫入"
+        "regionCollapsed→已收起",
+        "regionExpanded→Expandido"
       ],
-      "reason": "The strip of Logic Pro Creator Studio names an automation mode in another word than its menu (reported from 13.0.1, French, macOS 27.3.1, #2048). These are Apple's own other rows for the same modes, cited from Logic's tables; the desktop Logic here never shows them, so no census can hold them. A word that is not known is settled by the menu's check mark."
+      "reason": "The inspector's Expanded in Spanish and Collapsed in Simplified Chinese come from MAApplication's table (#304); the Spanish word was read live, no census was taken."
+    },
+    "unmeasured_coverage.es-ES": {
+      "date": "2027-01-02",
+      "members": [
+        "regionExpanded"
+      ],
+      "reason": "The inspector's Expanded in Spanish and Collapsed in Simplified Chinese come from MAApplication's table (#304); the Spanish word was read live, no census was taken."
+    },
+    "unmeasured_coverage.zh-CN": {
+      "date": "2027-01-02",
+      "members": [
+        "regionCollapsed"
+      ],
+      "reason": "The inspector's Expanded in Spanish and Collapsed in Simplified Chinese come from MAApplication's table (#304); the Spanish word was read live, no census was taken."
     }
   },
   "schema": 2,
