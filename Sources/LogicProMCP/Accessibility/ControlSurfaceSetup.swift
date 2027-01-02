@@ -485,14 +485,24 @@ enum ControlSurfaceSetup {
         // Port menu returned kAXErrorCannotComplete (-25205). The open is judged by whether a menu
         // carrying the popup's CURRENT value appeared.
         _ = AXHelpers.performAction(popup, kAXPressAction as String, runtime: runtime.ax)
-        runtime.sleep(0.7)
-
-        guard let before, let item = openMenuItem(titled: value, carryingSibling: before, runtime: runtime) else {
-            return AXHelpers.getValue(popup, runtime: runtime.ax) as? String
+        // A busy Logic draws the menu and the new value late (German, 13.0.1: the pop-up still read "Aus" after one
+        // second and was bound by the next call), so both are awaited and not read once.
+        var item: AXUIElement?
+        for _ in 0..<12 {
+            runtime.sleep(0.25)
+            guard let before, !stopped(runtime) else { break }
+            item = openMenuItem(titled: value, carryingSibling: before, runtime: runtime)
+            if item != nil { break }
         }
+        guard let item else { return AXHelpers.getValue(popup, runtime: runtime.ax) as? String }
         _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
-        runtime.sleep(1.0)
-        return AXHelpers.getValue(popup, runtime: runtime.ax) as? String
+        var shown: String?
+        for _ in 0..<20 {
+            runtime.sleep(0.25)
+            shown = AXHelpers.getValue(popup, runtime: runtime.ax) as? String
+            if shown == value || stopped(runtime) { break }
+        }
+        return shown
     }
 
     // MARK: - AX plumbing

@@ -425,10 +425,10 @@ actor MCUChannel: Channel {
     }
 
     /// A new port under the same name, as after a new start of the server.
-    func replug() async throws {
+    func replug(gap: Duration = .milliseconds(300)) async throws {
         await stop()
         await transport.unplug()
-        try? await Task.sleep(for: .milliseconds(300))   // Logic hears of both changes, not of none
+        try? await Task.sleep(for: gap)   // Logic hears of both changes, not of none
         try await start()
     }
 

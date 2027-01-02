@@ -104,7 +104,7 @@ Not verified: Logic Pro 12.x and earlier; Logic Pro Creator Studio and macOS 27 
 - `logic_system help` lists every command with all its parameters and says where `confirmed: true` is needed. The tool descriptions name these commands too. Reported by @Dustking333 (#2073).
 - A Dock that hides itself no longer stops the server's clicks while it shows.
 - A command for the control bar that comes right after another one is no longer refused with `readback_unavailable` while Logic draws the bar anew, such as `toggle_count_in` after `toggle_metronome`.
-- `setup_control_surface` can be called again for a surface that is already set up (#2040).
+- `setup_control_surface` can be called again for a surface that is already set up, and it waits for a busy Logic instead of giving up after a second (#2040).
 
 ### Verifying a download
 

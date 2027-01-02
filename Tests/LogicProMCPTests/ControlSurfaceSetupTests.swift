@@ -443,6 +443,35 @@ import Testing
         #expect(after != ControlSurfaceSetup.portName)
     }
 
+    private final class Waits: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func next() -> Int { lock.withLock { count += 1; return count } }
+    }
+
+    @Test("a menu and a value that a busy Logic draws late are awaited")
+    func bindWaitsForALateLogic() {
+        let (b, window, base) = portWindow(labels: [("Output-Port:", "AXPopUpButton", "Aus")])
+        let popup = b.element(3), menu = b.element(90), off = b.element(91), port = b.element(92)
+        b.setAttribute(menu, kAXRoleAttribute as String, "AXMenu")
+        b.setAttribute(off, kAXTitleAttribute as String, "Aus")
+        b.setAttribute(port, kAXTitleAttribute as String, ControlSurfaceSetup.portName)
+        b.setChildren(menu, [off, port])
+        var rt = base
+        let waits = Waits()
+        rt.sleep = { _ in
+            switch waits.next() {
+            case 5: b.setChildren(popup, [menu])
+            case 14: b.setAttribute(popup, kAXValueAttribute as String, ControlSurfaceSetup.portName)
+            default: break
+            }
+        }
+        let after = ControlSurfaceSetup.bindPort(
+            in: window, label: AXLocalePolicy.controlSurfaceOutputPortLabel,
+            to: ControlSurfaceSetup.portName, runtime: rt)
+        #expect(after == ControlSurfaceSetup.portName)
+    }
+
     // MARK: - Locale
 
     @Test("the Korean spelling of Setup… and Settings… is the same string in both label sets")
